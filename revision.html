@@ -6,25 +6,38 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; connect-src 'none'; base-uri 'none'">
   <title>Revision library · StudySnap</title>
   <link rel="icon" href="icons/studysnap-32.png">
+  <link rel="stylesheet" href="shell.css">
   <link rel="stylesheet" href="revision.css">
   <script src="vendor/highlight/highlight.min.js"></script>
   <script type="module" src="revision.js"></script>
 </head>
 <body>
   <aside>
-    <header><img src="icons/studysnap-32.png" alt="">StudySnap</header>
+    <header><span class="logo"></span>StudySnap
+      <button data-toggle data-icon="panel" aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)"></button>
+    </header>
+    <label class="search" data-icon="search"><input type="search" aria-label="Search topics" placeholder="Search topics…"><kbd>Ctrl K</kbd></label>
     <nav aria-label="Saved revisions"></nav>
+    <footer data-icon="folder"><span></span></footer>
   </aside>
-  <main tabindex="-1">
-    <div id="conversation"></div>
-    <h1></h1>
-    <p id="summary" role="status"></p>
-    <div id="export-controls" hidden>
-      <button id="export-revision" type="button">Export to folder</button>
-      <p id="export-status" role="status"></p>
-    </div>
-    <section aria-label="Saved messages"></section>
-  </main>
+  <div class="workspace">
+    <header class="toolbar">
+      <button data-toggle data-icon="panel" aria-label="Expand sidebar" title="Expand sidebar (Ctrl+B)"></button>
+      <div class="crumb"></div>
+      <div id="export-controls" hidden>
+        <a id="original" target="_blank" rel="noopener noreferrer">Original chat ↗</a>
+        <button id="export-revision" data-icon="download" type="button" title="Export to folder">Export</button>
+      </div>
+      <progress max="1" value="0" aria-label="Reading progress"></progress>
+    </header>
+    <p id="export-status" role="status"></p>
+    <main tabindex="-1">
+      <div id="conversation"></div>
+      <h1></h1>
+      <p id="summary" role="status"></p>
+      <section aria-label="Saved messages"></section>
+    </main>
+  </div>
   <dialog id="preview" aria-label="Full image">
     <button type="button" aria-label="Close image">×</button>
     <img alt="">

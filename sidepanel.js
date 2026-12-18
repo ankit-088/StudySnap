@@ -1,4 +1,4 @@
-import { showBookmarksForChat } from "./bookmarks.js";
+import { markVisible, showBookmarksForChat } from "./bookmarks.js";
 
 const status = document.querySelector("#detection-status");
 const messageCounts = document.querySelector("#message-counts");
@@ -196,6 +196,7 @@ async function refreshPanel() {
       : "No loaded messages detected. Open a ChatGPT conversation or try scrolling in the chat.";
     showStatus(message, counts);
     showTopic(tab.id, state);
+    markVisible(state.visibleKeys);
   } catch {
     showTopic();
     showStatus(tab?.status === "loading"

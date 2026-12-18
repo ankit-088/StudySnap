@@ -207,7 +207,11 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     syncMessageControls(messages);
     const counts = { user: 0, assistant: 0 };
     for (const { role } of messages) counts[role] += 1;
-    sendResponse({ counts, conversationId, selection, selectionError });
+    const visibleKeys = messages.filter(({ element, key }) => {
+      const rect = element.getBoundingClientRect();
+      return key && rect.bottom > 70 && rect.top < innerHeight - 100;
+    }).map(message => message.key);
+    sendResponse({ counts, conversationId, selection, selectionError, visibleKeys });
   }
 });
 

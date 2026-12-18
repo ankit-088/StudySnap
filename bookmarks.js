@@ -1,7 +1,27 @@
+import { icon } from "./ui.js";
 const bookmarkList = document.querySelector("#bookmark-list");
 const bookmarkStatus = document.querySelector("#bookmarks-status");
 const bookmarkCount = document.querySelector("#bookmark-count");
 const cardTemplate = document.querySelector("#bookmark-card-template");
+const filter = document.querySelector("#filter");
+let visibleKeys = [];
+function filterRows() {
+  const query = filter.value.trim().toLowerCase();
+  let matches = 0;
+  for (const row of rows.values()) {
+    row.hidden = Boolean(row.dataset.title && !row.dataset.title.includes(query));
+    if (!row.hidden) matches++;
+  }
+  document.querySelector("#no-results").hidden = !query || !rows.size || matches > 0;
+}
+filter.addEventListener("input", filterRows);
+
+export function markVisible(keys = []) {
+  visibleKeys = keys;
+  for (const row of rows.values()) {
+    row.classList.toggle("in-view", keys.some(key => key === row.dataset.start || key === row.dataset.end));
+  }
+}
 let activeJump;
 let jumpFeedback;
 let loadVersion = 0;
@@ -30,6 +50,9 @@ export function showBookmarksForChat(tabId, conversationId) {
   finishJump();
   jumpFeedback = undefined;
   rows.clear();
+  filter.value = "";
+  filterRows();
+  visibleKeys = [];
   bookmarkList.replaceChildren();
   bookmarkCount.hidden = true;
   showStatus(conversationId ? "Loading bookmarks…" : "Open a ChatGPT conversation to see its bookmarks.");
@@ -49,11 +72,7 @@ function showRevisionFeedback(row, bookmark) {
   const button = row.querySelector("[data-save-revision]");
   const feedback = revisionFeedback.get(bookmark.id);
   const saved = bookmark.revision;
-  const messages = saved?.messageCount;
-  const code = saved?.codeBlocks;
-  const parts = saved ? ["Saved for revision", `${messages} ${messages === 1 ? "message" : "messages"}`] : [];
-  if (code) parts.push(`${code} ${code === 1 ? "code block" : "code blocks"}`);
-  if (saved?.imageCount) parts.push(saved.imageCount + (saved.imageCount === 1 ? " image" : " images"));
+  const parts = [];
   if (saved?.missingImages) parts.push(saved.missingImages + " unavailable " + (saved.missingImages === 1 ? "image" : "images"));
   if (saved?.omittedMedia) parts.push("media omitted");
   detail.textContent = feedback?.error && saved ? `${feedback.text} Previous copy kept.` : feedback?.text ?? parts.join(" · ");
@@ -266,7 +285,21 @@ function makeBookmarkRow(bookmark) {
 
   const row = cardTemplate.content.firstElementChild.cloneNode(true);
   row.querySelector("h2").textContent = bookmark.title;
+  row.dataset.title = bookmark.title.toLowerCase();
+  row.dataset.start = bookmark.start?.key;
+  row.dataset.end = bookmark.end?.key;
+  row.querySelector("small").textContent = bookmark.revision ? "Saved" : "Bookmark only";
   if (bookmark.revision) {
+    const stats = row.querySelector(".stats");
+    stats.hidden = false;
+    for (const [name, field, unit] of [["message","messageCount","messages"], ["code","codeBlocks","code blocks"], ["image","imageCount","images"]]) {
+      const item = document.createElement("span");
+      const count = bookmark.revision[field] ?? 0;
+      item.title = count + " " + unit;
+      item.setAttribute("aria-label", item.title);
+      item.append(icon(name), String(count));
+      stats.insertBefore(item, stats.querySelector("a"));
+    }
     const link = row.querySelector(".open-revision");
     link.href = "revision.html#" + encodeURIComponent(bookmark.id);
     link.hidden = false;
@@ -363,10 +396,13 @@ async function loadBookmarks(returnFocusId) {
       if (bookmark.deletedUntil) nextExpiry = Math.min(nextExpiry, bookmark.deletedUntil);
       else count += 1;
       const row = makeBookmarkRow(bookmark);
+      if (!bookmark.deletedUntil) row.querySelector(".index").textContent = String(count).padStart(2, "0");
       rows.set(bookmark.id, row);
       group.append(row);
     }
     if (activeJump && !rows.get(activeJump.id)?.querySelector("[data-jump]")) finishJump();
+    filterRows();
+    markVisible(visibleKeys);
     bookmarkList.replaceChildren(...(rows.size ? [group] : []));
     rows.get(focusedId)?.querySelector(".bookmark-rename input, [data-card-focus]")?.focus({ preventScroll: true });
     bookmarkCount.textContent = `${count} ${count === 1 ? "bookmark" : "bookmarks"}`;

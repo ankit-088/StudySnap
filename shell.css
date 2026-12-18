@@ -1,0 +1,14 @@
+.ui-icon {
+  width: 1.15em; height: 1.15em; flex: none; vertical-align: -.19em;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.search {
+  display: flex; align-items: center; gap: 9px; border: 1px solid var(--line);
+  border-radius: 9px; padding: 0 12px; color: var(--muted); background: var(--input);
+}
+.search:focus-within { border-color: var(--accent); }
+.search input[type=search] {
+  min-width: 0; flex: 1; height: 40px; background: transparent; color: var(--text);
+  border: none; outline: none; font: 14px "Segoe UI", system-ui, sans-serif;
+}
+.search input::placeholder { color: var(--muted); }

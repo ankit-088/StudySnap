@@ -1,3 +1,4 @@
+import { icon } from "./ui.js";
 const nav = document.querySelector("nav");
 const reader = document.querySelector("main");
 const messages = document.querySelector("section");
@@ -151,11 +152,71 @@ function formatCode(pre) {
   });
 }
 
+const search = document.querySelector(".search input");
+const progress = document.querySelector("progress");
+const original = document.querySelector("#original");
+const crumb = document.querySelector(".crumb");
+
+function updateProgress() {
+  const range = document.documentElement.scrollHeight - innerHeight;
+  progress.value = range > 0 ? scrollY / range : 0;
+}
+window.addEventListener("scroll", updateProgress, { passive: true });
+new ResizeObserver(updateProgress).observe(reader);
+
+function toggleSidebar(collapsed) {
+  document.body.classList.toggle("collapsed", collapsed);
+  document.querySelector((collapsed ? ".toolbar" : "aside") + " [data-toggle]").focus({preventScroll:true});
+}
+document.body.classList.toggle("collapsed", innerWidth <= 700);
+for (const button of document.querySelectorAll("[data-toggle]")) {
+  button.onclick = () => toggleSidebar(!document.body.classList.contains("collapsed"));
+}
+
+function filterTopics() {
+  const query = search.value.trim().toLowerCase();
+  let found = false;
+  for (const group of nav.querySelectorAll("details")) {
+    const matchesGroup = group.querySelector("summary").firstChild.textContent.toLowerCase().includes(query);
+    for (const link of group.querySelectorAll("a")) {
+      link.hidden = !matchesGroup && !link.textContent.toLowerCase().includes(query);
+    }
+    group.hidden = !group.querySelector("a:not([hidden])");
+    if (!group.hidden) found = true;
+    group.open = query ? !group.hidden : group.hasAttribute("data-expanded") || Boolean(group.querySelector("[aria-current]"));
+  }
+  const empty = nav.querySelector("p");
+  if (empty) empty.hidden = found || !query;
+}
+search.addEventListener("input", filterTopics);
+
+document.addEventListener("keydown", event => {
+  if (event.altKey || event.metaKey || event.shiftKey || document.querySelector("dialog[open]")) return;
+  const key = event.key.toLowerCase();
+  if (event.target === search && key === "escape" && !search.value) reader.focus({preventScroll:true});
+  if (event.ctrlKey && key === "k") {
+    event.preventDefault();
+    toggleSidebar(false);
+    search.focus();
+    search.select();
+  } else if (event.target !== search && ((event.ctrlKey && key === "b") || (!event.ctrlKey && key === "["))) {
+    event.preventDefault();
+    toggleSidebar(!document.body.classList.contains("collapsed"));
+  } else if (!event.ctrlKey && event.target !== search && ["j","k"].includes(key)) {
+    const links = [...nav.querySelectorAll("a:not([hidden])")];
+    const index = links.findIndex(link => link.hasAttribute("aria-current"));
+    links[index + (key === "j" ? 1 : -1)]?.click();
+  }
+});
+
 function render(reset = false) {
   const id = location.hash.slice(1) || topics.keys().next().value;
   const topic = topics.get(id);
   for (const link of nav.querySelectorAll("a")) {
-    if (link.hash === "#" + id) link.setAttribute("aria-current", "page");
+    if (link.hash === "#" + id) {
+      link.setAttribute("aria-current", "page");
+      link.parentElement.open = true;
+    }
     else link.removeAttribute("aria-current");
   }
   if (!reset && current && current.id === id && current.savedAt === topic?.copy.savedAt &&
@@ -165,6 +226,10 @@ function render(reset = false) {
   exportStatus.textContent = "";
   conversation.textContent = topic?.bookmark.conversationTitle || "StudySnap";
   heading.textContent = topic?.bookmark.title || "Revision library";
+  crumb.replaceChildren(conversation.textContent, "   /   ", label("strong", heading.textContent));
+  const source = topic?.bookmark.url;
+  original.href = source?.startsWith("https://chatgpt.com/") ? source :
+    "https://chatgpt.com/c/" + encodeURIComponent(topic?.bookmark.conversationId);
   document.title = heading.textContent + " · StudySnap";
   if (!topic) {
     current = undefined;
@@ -181,7 +246,12 @@ function render(reset = false) {
   if (copy.imageCount) details.push(copy.imageCount + (copy.imageCount === 1 ? " image" : " images"));
   if (copy.missingImages) details.push(copy.missingImages + (copy.missingImages === 1 ? " unavailable image" : " unavailable images"));
   if (copy.omittedMedia) details.push(copy.captureVersion >= 2 ? "Some media unavailable" : "Older copy · use Update revision copy in the original chat to retrieve images");
-  summary.textContent = details.join(" · ");
+  summary.replaceChildren();
+  details.forEach((text, index) => {
+    if (index) summary.append("  ·  ");
+    const name = index === 0 ? "message" : text.startsWith("Saved ") ? "calendar" : "image";
+    summary.append(icon(name), " ", text.replace(/^Saved /, ""));
+  });
   const fragment = document.createDocumentFragment();
   for (const message of copy.messages) {
     const article = document.createElement("article");
@@ -196,7 +266,7 @@ function render(reset = false) {
   messages.append(fragment);
   if (reset) {
     reader.focus({ preventScroll: true });
-    reader.scrollIntoView({ block: "start" });
+    window.scrollTo(0, 0);
   }
 }
 
@@ -219,12 +289,11 @@ function buildExport() {
   page.head.prepend(charset, viewport, policy);
   page.documentElement.lang = "en";
   const style = page.createElement("style");
-  const sheet = document.querySelector('link[rel="stylesheet"]').sheet;
-  style.textContent = [...sheet.cssRules].map(rule => rule.cssText).join("\n");
+  style.textContent = [...document.querySelectorAll('link[rel="stylesheet"]')].flatMap(link =>
+    [...link.sheet.cssRules].map(rule => rule.cssText)).join("\n");
   page.head.append(style);
 
   const content = reader.cloneNode(true);
-  content.querySelector("#export-controls").remove();
   content.querySelector("#summary").removeAttribute("role");
   for (const button of content.querySelectorAll("button")) {
     if (button.classList.contains("photo")) {
@@ -306,19 +375,34 @@ async function loadLibrary() {
     groups.get(bookmark.conversationId).push({ bookmark, copy });
   }
   topics.clear();
-  nav.replaceChildren(label("h2", "Revision library"));
+  nav.replaceChildren();
+  const empty = label("p", "No matching topics.");
+  empty.hidden = true;
+  nav.append(empty);
   for (const group of groups.values()) {
     group.sort((a, b) => (a.bookmark.start?.scrollFraction ?? 1) - (b.bookmark.start?.scrollFraction ?? 1));
-    nav.append(label("h3", group[0].bookmark.conversationTitle || "ChatGPT conversation"));
+    const folder = document.createElement("details");
+    const title = label("summary", group[0].bookmark.conversationTitle || "ChatGPT conversation");
+    title.append(label("span", group.length));
+    folder.append(title);
+    nav.append(folder);
+    folder.addEventListener("toggle", () => {
+      if (!search.value) folder.toggleAttribute("data-expanded", folder.open);
+    });
     for (const topic of group) {
       const id = encodeURIComponent(topic.bookmark.id);
       topics.set(id, topic);
       const link = label("a", topic.bookmark.title);
       link.href = "#" + id;
-      nav.append(link);
+      link.onclick = () => {
+        if (innerWidth <= 700) toggleSidebar(true);
+      };
+      folder.append(link);
     }
   }
+  document.querySelector("footer span").textContent = topics.size + " saved · Offline";
   render();
+  filterTopics();
 }
 
 window.addEventListener("hashchange", () => render(true));
