@@ -1,3 +1,4 @@
+import { promptUser } from "./ui.js";
 import { markVisible, showBookmarksForChat } from "./bookmarks.js";
 
 const status = document.querySelector("#detection-status");
@@ -30,9 +31,25 @@ const saveFeedback = document.querySelector("#save-feedback");
 let activeTopic;
 let activeChat;
 let saving = false;
+let editId;
+let draftName = "";
+
+function syncEditor(edit) {
+  if (editId === edit?.id) return;
+  if (!editId) draftName = bookmarkName.value;
+  editId = edit?.id;
+  bookmarkName.value = edit ? edit.title : draftName;
+  bookmarkName.readOnly = Boolean(edit);
+  topicHeading.textContent = edit ? "Edit markers" : "New bookmark";
+  backToBookmarks.textContent = edit ? "← Cancel editing" : "← Bookmarks";
+  showEditor(Boolean(edit), edit ? topicHeading : libraryHeading);
+  showFeedback(saveFeedback);
+}
 
 function syncSaveButton() {
-  saveButton.disabled = saving || !activeTopic?.complete || !bookmarkName.value.trim();
+  saveButton.disabled = saving;
+  backToBookmarks.disabled = saving;
+  if (!saving) saveButton.textContent = editId ? "Save changes" : "Save bookmark";
   setText(newBookmarkLabel, activeTopic?.hasEndpoint || bookmarkName.value.trim() ? "Resume draft" : "New bookmark");
 }
 
@@ -58,6 +75,8 @@ function showChat(tab, conversationId) {
   const tabId = conversationId ? tab?.id : undefined;
   if (tabId !== activeChat?.tabId || conversationId !== activeChat?.conversationId) {
     activeChat = conversationId ? { tabId, conversationId } : undefined;
+    syncEditor();
+    document.querySelector("#prompt").close();
     bookmarkName.value = "";
     showFeedback(saveFeedback);
     showFeedback(libraryFeedback);
@@ -92,6 +111,7 @@ function describeEndpoint(endpoint, fallback) {
 
 function showTopic(tabId, state) {
   const conversationId = state?.conversationId;
+  if (state && activeChat?.conversationId === conversationId) syncEditor(state.edit);
   const start = state?.selection?.start;
   const end = state?.selection?.end;
   activeTopic = conversationId && conversationId === activeChat?.conversationId
@@ -110,6 +130,7 @@ function showTopic(tabId, state) {
   let hint = "Click Mark start beneath the first message in the chat.";
   if (start) hint = "Click Mark end beneath the last message in the chat.";
   if (end) hint = start ? "Both messages are marked." : "End marked. Choose a start at or before it.";
+  if (editId && start && end) hint = "Click Mark start or Mark end on another message to move that marker.";
   if (!activeTopic) hint = "Waiting for ChatGPT. Refresh the chat if it’s already open.";
   instructions.classList.toggle("error", Boolean(state?.selectionError));
   setText(instructions, state?.selectionError || hint);
@@ -119,7 +140,23 @@ newBookmark.addEventListener("click", () => {
   showFeedback(libraryFeedback);
   showEditor(true, topicHeading);
 });
-backToBookmarks.addEventListener("click", () => showEditor(false, newBookmark));
+async function changeEdit(request) {
+  const chat = activeChat;
+  if (!chat || saving) return;
+  try {
+    const state = await chrome.tabs.sendMessage(chat.tabId, request);
+    if (chat !== activeChat) return;
+    if (!state || state.edit?.id !== request.bookmark?.id) throw new Error();
+    showTopic(chat.tabId, state);
+  } catch {
+    showFeedback(topicSection.hidden ? libraryFeedback : saveFeedback, "Refresh your ChatGPT tab and try again.");
+  }
+}
+document.addEventListener("edit-markers", event => changeEdit({ type: "studysnap:edit", bookmark: event.detail }));
+backToBookmarks.addEventListener("click", () => {
+  if (editId) changeEdit({ type: "studysnap:cancel-edit", id: editId });
+  else showEditor(false, newBookmark);
+});
 
 bookmarkName.addEventListener("input", () => {
   showFeedback(saveFeedback);
@@ -129,7 +166,19 @@ bookmarkName.addEventListener("input", () => {
 bookmarkForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = bookmarkName.value.trim();
-  if (saving || !activeTopic?.complete || !name) return;
+  if (saving) return;
+  if (!name || !activeTopic?.complete) {
+    const missing = [];
+    if (!name) missing.push("Enter a topic name.");
+    if (!activeTopic) missing.push("Refresh the ChatGPT tab to reconnect.");
+    else {
+      if (clearStart.hidden) missing.push("Click Mark start under the first message.");
+      if (clearEnd.hidden) missing.push("Click Mark end under the last message.");
+    }
+    await promptUser("Bookmark incomplete", missing.join(" "), "Got it", false);
+    if (!name) bookmarkName.focus();
+    return;
+  }
 
   const { tabId, conversationId } = activeTopic;
   const chat = activeChat;
@@ -139,13 +188,16 @@ bookmarkForm.addEventListener("submit", async (event) => {
   showFeedback(saveFeedback);
   setText(saveButton, "Saving…");
   try {
-    const result = await chrome.tabs.sendMessage(tabId, { type: "studysnap:save-bookmark", conversationId, name });
+    const result = await chrome.tabs.sendMessage(tabId, { type: "studysnap:save-bookmark", conversationId, name, editId });
     if (activeChat !== chat) return;
     if (result.error) {
       showFeedback(saveFeedback, result.error);
       return;
     }
-    bookmarkName.value = "";
+    if (editId) syncEditor();
+    else bookmarkName.value = "";
+    document.querySelector("#filter").value = "";
+    document.querySelector("#filter").dispatchEvent(new Event("input"));
     activeTopic = { tabId, conversationId, complete: false, hasEndpoint: false };
     showFeedback(libraryFeedback, `Saved “${result.title}”.`);
     showEditor(false, libraryHeading);

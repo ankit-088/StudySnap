@@ -11,16 +11,24 @@ function queueBookmarkUpdate(request) {
   return update;
 }
 
-async function updateBookmark({ action, id, title, snapshot }) {
+async function updateBookmark({ action, id, title, snapshot, version, markers }) {
   const key = `bookmark:${id}`;
   const revisionKey = `revision:${id}`;
   const { [key]: bookmark } = await chrome.storage.local.get(key);
   if (!bookmark) return false;
   const now = Date.now();
 
-  if (action === "save-revision" && !bookmark.deletedUntil && snapshot?.conversationId === bookmark.conversationId &&
+  if (action === "edit-markers" && !bookmark.deletedUntil && markers?.conversationId === bookmark.conversationId &&
+      markers.start?.key && markers.end?.key && version === bookmark.markerVersion) {
+    if (bookmark.start.key === markers.start.key && bookmark.end.key === markers.end.key) return true;
+    const updated = { ...bookmark, start: markers.start, end: markers.end, markerVersion: crypto.randomUUID() };
+    if (bookmark.revision) updated.revision = { ...bookmark.revision, stale: true };
+    await chrome.storage.local.set({ [key]: updated });
+    return true;
+  }
+  if (action === "save-revision" && version === bookmark.markerVersion && !bookmark.deletedUntil && snapshot?.conversationId === bookmark.conversationId &&
       Array.isArray(snapshot.messages) && snapshot.messages.length) {
-    if (bookmark.revision?.imageCount && snapshot.imageCount < bookmark.revision.imageCount) return false;
+    if ((!bookmark.revision?.stale || snapshot.missingImages) && bookmark.revision?.imageCount && snapshot.imageCount < bookmark.revision.imageCount) return false;
     const revision = {
       imageCount: snapshot.imageCount ?? 0,
       missingImages: snapshot.missingImages ?? 0,
@@ -108,8 +116,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
-  if (request.type !== "studysnap:bookmark-update" || sender.url !== chrome.runtime.getURL("sidepanel.html")) return;
-  if (typeof request.id !== "string" || !["delete", "undo", "expire", "rename", "save-revision"].includes(request.action)) return;
+  if (request.type !== "studysnap:bookmark-update") return;
+  if (request.action === "edit-markers") {
+    if (sender.origin !== "https://chatgpt.com" || sender.frameId !== 0) return;
+  } else if (sender.url !== chrome.runtime.getURL("sidepanel.html")) return;
+  if (typeof request.id !== "string" || !["delete", "undo", "expire", "rename", "edit-markers", "save-revision"].includes(request.action)) return;
 
   queueBookmarkUpdate(request).then(
     (changed) => sendResponse({ changed }),

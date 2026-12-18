@@ -38,7 +38,7 @@
           <p id="editor-chat" class="view-description"></p>
         </header>
 
-        <form id="bookmark-form">
+        <form id="bookmark-form" novalidate>
           <label class="field-label" for="bookmark-name">Topic name</label>
           <input id="bookmark-name" type="text" maxlength="100" placeholder="e.g. Red-black trees" required>
 
@@ -82,6 +82,7 @@
             <summary>⋯</summary>
             <div class="bookmark-options-panel">
               <button type="button" data-save-revision>Save for revision</button>
+              <button type="button" data-edit>Edit markers</button>
               <button type="button" data-rename>Rename</button>
             </div>
           </details>
@@ -101,5 +102,15 @@
         <div class="stats" hidden><a class="open-revision" target="_blank" rel="noopener" hidden>Open ↗</a></div>
       </li>
     </template>
+    <dialog id="prompt" aria-labelledby="prompt-title" aria-describedby="prompt-description">
+      <form method="dialog">
+        <h2 id="prompt-title"></h2>
+        <p id="prompt-description"></p>
+        <div class="editor-actions">
+          <button value="cancel" class="text-button">Cancel</button>
+          <button value="ok" class="button primary"></button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

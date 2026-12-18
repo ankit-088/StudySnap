@@ -1,4 +1,4 @@
-import { icon } from "./ui.js";
+import { icon, promptUser } from "./ui.js";
 const bookmarkList = document.querySelector("#bookmark-list");
 const bookmarkStatus = document.querySelector("#bookmarks-status");
 const bookmarkCount = document.querySelector("#bookmark-count");
@@ -73,13 +73,14 @@ function showRevisionFeedback(row, bookmark) {
   const feedback = revisionFeedback.get(bookmark.id);
   const saved = bookmark.revision;
   const parts = [];
+  if (saved?.stale) parts.push("Markers changed. Update your revision copy to match.");
   if (saved?.missingImages) parts.push(saved.missingImages + " unavailable " + (saved.missingImages === 1 ? "image" : "images"));
   if (saved?.omittedMedia) parts.push("media omitted");
   detail.textContent = feedback?.error && saved ? `${feedback.text} Previous copy kept.` : feedback?.text ?? parts.join(" · ");
   status.hidden = !detail.textContent;
   stop.hidden = !feedback?.cancel;
   status.classList.toggle("error", Boolean(feedback?.error));
-  button.textContent = saved ? "Update revision copy" : "Save for revision";
+  button.replaceChildren(icon("download"), saved ? "Update revision copy" : "Save for revision");
   button.disabled = Boolean(feedback?.pending);
 }
 
@@ -137,13 +138,13 @@ async function saveForRevision(bookmark) {
       return;
     }
     if (!capture?.snapshot) throw new Error("Could not capture the revision");
-    if (capture.snapshot.imageCount < bookmark.revision?.imageCount) {
+    if ((!bookmark.revision?.stale || capture.snapshot.missingImages) && capture.snapshot.imageCount < bookmark.revision?.imageCount) {
       setFeedback({ error: true, text: "Fewer images loaded this time. Refresh the chat and retry." });
       return;
     }
     pending.text = "Saving verified messages locally…";
     showRevisionFeedback(rows.get(bookmark.id), bookmark);
-    const result = await updateBookmark("save-revision", bookmark.id, { snapshot: capture.snapshot });
+    const result = await updateBookmark("save-revision", bookmark.id, { snapshot: capture.snapshot, version: bookmark.markerVersion });
     if (!isCurrent()) return;
     if (result?.error || !result?.changed) {
       const text = result?.storageFull
@@ -309,10 +310,25 @@ function makeBookmarkRow(bookmark) {
   summary.setAttribute("aria-label", `Options for ${bookmark.title}`);
   summary.dataset.bookmarkFocus = bookmark.id;
   summary.dataset.cardFocus = "";
-  row.querySelector("[data-save-revision]").addEventListener("click", () => {
+  row.querySelector("[data-save-revision]").addEventListener("click", async () => {
     options.open = false;
     summary.focus({ preventScroll: true });
-    saveForRevision(bookmark);
+    const update = Boolean(bookmark.revision);
+    const message = update
+      ? "Replace the local copy of “" + bookmark.title + "” with the messages and images between the current markers? Exported files stay unchanged."
+      : "Save “" + bookmark.title + "” with its messages and available images in this Chrome profile for offline reading?";
+    if (await promptUser(update ? "Update revision copy?" : "Save for revision?", message, update ? "Update copy" : "Save locally") && row.isConnected) {
+      saveForRevision(bookmark);
+    }
+  });
+  options.addEventListener("toggle", () => {
+    const rect = summary.getBoundingClientRect();
+    options.classList.toggle("above", innerHeight - rect.bottom < 185 && rect.top > 185);
+  });
+  options.querySelector("[data-edit]").addEventListener("click", () => {
+    options.open = false;
+    if (activeRevision || activeJump) return showStatus("Finish the current operation before editing.");
+    document.dispatchEvent(new CustomEvent("edit-markers", { detail: bookmark }));
   });
   row.querySelector("[data-stop-revision]").addEventListener("click", () => revisionFeedback.get(bookmark.id)?.cancel?.());
   showRevisionFeedback(row, bookmark);
@@ -324,6 +340,9 @@ function makeBookmarkRow(bookmark) {
     showRenameForm(row, bookmark, true);
   });
   options.querySelector(".bookmark-options-panel").append(makeDeletionButton(bookmark, "delete"));
+  options.querySelector("[data-edit]").prepend(icon("range"));
+  options.querySelector("[data-rename]").prepend(icon("edit"));
+  options.querySelector(".delete-button").prepend(icon("trash"));
   for (const button of row.querySelectorAll("[data-jump]")) {
     const endpoint = button.dataset.jump;
     button.setAttribute("aria-label", `Go to ${endpoint} of ${bookmark.title}`);

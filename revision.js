@@ -220,7 +220,7 @@ function render(reset = false) {
     else link.removeAttribute("aria-current");
   }
   if (!reset && current && current.id === id && current.savedAt === topic?.copy.savedAt &&
-      current.title === topic?.bookmark.title) return;
+      current.title === topic?.bookmark.title && current.stale === topic?.bookmark.revision?.stale) return;
   messages.replaceChildren();
   exportControls.hidden = !topic;
   exportStatus.textContent = "";
@@ -239,7 +239,7 @@ function render(reset = false) {
     return;
   }
   const { copy, bookmark } = topic;
-  current = { id, savedAt: copy.savedAt, title: bookmark.title };
+  current = { id, savedAt: copy.savedAt, title: bookmark.title, stale: bookmark.revision?.stale };
   const count = copy.messages.length;
   const details = [count + (count === 1 ? " message" : " messages")];
   if (copy.savedAt) details.push("Saved " + new Date(copy.savedAt).toLocaleDateString(undefined, {dateStyle: "medium"}));
@@ -252,6 +252,7 @@ function render(reset = false) {
     const name = index === 0 ? "message" : text.startsWith("Saved ") ? "calendar" : "image";
     summary.append(icon(name), " ", text.replace(/^Saved /, ""));
   });
+  if (current.stale) summary.append(" · Saved before the markers changed");
   const fragment = document.createDocumentFragment();
   for (const message of copy.messages) {
     const article = document.createElement("article");
