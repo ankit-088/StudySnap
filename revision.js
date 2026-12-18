@@ -36,6 +36,15 @@ function messageBody(html, images = []) {
         const image = new Image();
         image.alt = saved.alt || "Saved image";
         if (saved.inline) image.className = "inline-symbol";
+        else if (Number.isInteger(saved.width) && Number.isInteger(saved.height) &&
+                 saved.width > 0 && saved.height > 0 && Math.max(saved.width, saved.height) <= 16384) {
+          image.width = saved.width;
+          image.height = saved.height;
+          if (saved.cover) {
+            image.className = "source-cover";
+            image.style.aspectRatio = saved.width + " / " + saved.height;
+          }
+        }
         image.loading = "lazy";
         image.addEventListener("error", () => image.replaceWith("[Image unavailable]"));
         image.src = saved.data;
@@ -49,11 +58,13 @@ function messageBody(html, images = []) {
       }
       continue;
     }
+    const columns = node.tagName === "DIV" && node.dataset.revisionColumns;
     for (const name of node.getAttributeNames()) {
       if (node.tagName === "CODE" && name === "class" && /^language-[a-z0-9_+-]{1,32}$/i.test(node.className)) continue;
       if (node.tagName === "OL" && name === "start" && /^-?\d+$/.test(node.getAttribute(name))) continue;
       node.removeAttribute(name);
     }
+    if (/^[1-6]$/.test(columns)) node.dataset.columns = columns;
   }
   for (const pre of template.content.querySelectorAll("pre")) formatCode(pre);
   arrangeImages(template.content);
@@ -76,6 +87,13 @@ function arrangeImages(root) {
     }
   }
   for (const parent of containers) {
+    if (parent.dataset?.columns) {
+      if (parent.dataset.columns !== "1") {
+        parent.classList.add("gallery");
+        for (const child of parent.children) if (child.tagName !== "IMG") child.classList.add("tile");
+      }
+      continue;
+    }
     let row = [];
     function flush() {
       if (row.length > 1) {

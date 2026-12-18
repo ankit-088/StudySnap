@@ -79,7 +79,8 @@ async function retrieveThumbnail(source) {
   const url = new URL(source);
   if (url.origin !== "https://images.openai.com" || url.username || url.password) return null;
   const response = await fetch(url, {
-    credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(12000),
+    credentials: "omit", redirect: "error", cache: "force-cache",
+    referrerPolicy: "no-referrer", signal: AbortSignal.timeout(12000),
   });
   if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) return null;
   const blob = await response.blob();
