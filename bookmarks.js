@@ -102,7 +102,8 @@ function readRevisionFromTab(tabId, bookmark, pending, redraw) {
     });
     port.onMessage.addListener((message) => {
       if (Number.isInteger(message.count)) {
-        pending.text = message.count ? `Reading topic… ${message.count} ${message.count === 1 ? "message" : "messages"} collected` :
+        pending.text = message.count === -1 ? "Retrying missing images from the start…" :
+          message.count ? `Reading topic… ${message.count} ${message.count === 1 ? "message" : "messages"} collected` :
           "Finding the start marker…";
         redraw();
       } else finish(message);

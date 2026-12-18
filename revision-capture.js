@@ -425,6 +425,28 @@ async function revealRevisionMessage(range, key) {
   await new Promise((resolve) => setTimeout(resolve, 350));
 }
 
+// Keep the first verified range. A second pass may recover only some images
+// or lose ones already collected while ChatGPT re-mounted the conversation.
+function recoverRevisionImages(first, retry) {
+  if (!first.snapshot) return retry;
+  if (!retry.snapshot) return first;
+  const messages = new Map(retry.snapshot.messages.map(message => [message.key, message]));
+  for (const message of first.snapshot.messages) {
+    const other = messages.get(message.key);
+    if (!message.key || !other || message.role !== other.role ||
+        message.images.length !== other.images.length ||
+        message.images.some((image, i) => image.alt !== other.images[i].alt)) continue;
+    message.images.forEach((image, i) => {
+      const replacement = other.images[i];
+      if (image.data || !replacement.data || image.inline !== replacement.inline) return;
+      message.images[i] = replacement;
+      first.snapshot.imageCount++;
+      first.snapshot.missingImages--;
+    });
+  }
+  return first;
+}
+
 async function captureRevision(request, cancelled, progress) {
   const { conversationId, start, end } = request;
   const scroller = getConversationScroller();
@@ -432,10 +454,11 @@ async function captureRevision(request, cancelled, progress) {
   const fromBottom = scroller.scrollHeight - scroller.clientHeight - originalPosition;
   const originalJump = latestBookmarkJump;
   const result = await collectRevision(request, cancelled, progress);
-  if (!result.retryFromStart || cancelled() || document.hidden || getConversationId() !== conversationId ||
+  const recover = Boolean(result.snapshot?.missingImages);
+  if ((!result.retryFromStart && !recover) || cancelled() || document.hidden || getConversationId() !== conversationId ||
       latestBookmarkJump !== originalJump) return result;
 
-  progress(0);
+  progress(recover ? -1 : 0);
   const jumpRequest = { conversationId, endpoint: start, companion: end, edge: "start", highlight: false };
   let revisionJump = originalJump;
   try {
@@ -448,10 +471,20 @@ async function captureRevision(request, cancelled, progress) {
       const finding = jumpToBookmark(jumpRequest, cancelled);
       revisionJump = latestBookmarkJump;
       const found = await finding;
-      if (found === "found") return await collectRevision(request, cancelled, progress);
+      if (found === "found") {
+        if (recover) await new Promise(resolve => setTimeout(resolve, 1000));
+        if (cancelled() || document.hidden || latestBookmarkJump !== revisionJump || getConversationId() !== conversationId) {
+          return { error: "Revision capture stopped." };
+        }
+        const retry = await collectRevision(request, cancelled, progress);
+        if (cancelled() || document.hidden || latestBookmarkJump !== revisionJump || getConversationId() !== conversationId) {
+          return { error: "Revision capture stopped." };
+        }
+        return recoverRevisionImages(result, retry);
+      }
       if (found === "interrupted") return { error: "Revision capture stopped." };
     }
-    return { error: "Couldn’t load the saved start. Try Go to start, then save again." };
+    return recover ? result : { error: "Couldn’t load the saved start. Try Go to start, then save again." };
   } finally {
     if (!document.hidden && getConversationId() === conversationId && scroller.isConnected &&
         latestBookmarkJump === revisionJump) {
