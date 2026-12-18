@@ -1,0 +1,170 @@
+.studysnap-message-controls {
+  --snap-accent: #bba7ef;
+  --snap-on-accent: #211737;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-block: 0.375rem;
+}
+
+.studysnap-message-controls > button {
+  padding: 0.25rem 0.625rem;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 0.75rem;
+  color: inherit;
+  cursor: pointer;
+}
+
+.studysnap-message-controls > button:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.studysnap-message-controls > button:focus-visible {
+  outline: 2px solid var(--snap-accent);
+  outline-offset: 2px;
+}
+
+.studysnap-message-controls > button[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--snap-accent);
+  color: var(--snap-on-accent);
+}
+
+.studysnap-message-controls > button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+[data-studysnap-jump-target] {
+  outline: 1px solid #a58adf;
+  outline-offset: 4px;
+}
+
+.studysnap-message-controls[data-studysnap-bookmark-edge]::before {
+  content: attr(data-studysnap-bookmark-edge);
+  align-self: center;
+  padding: 0.25rem 0.625rem;
+  border-radius: 6px;
+  background: var(--snap-accent);
+  color: var(--snap-on-accent);
+  font-size: 0.75rem;
+}
+
+.studysnap-quick {
+  --quick-surface: #25272f;
+  --quick-text: #f2efe9;
+  --quick-muted: #b5b3bf;
+  --quick-accent: #bba7ef;
+  --quick-line: #45434f;
+  --quick-hover: #353044;
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  color: var(--quick-text);
+  font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+:is(html.light, [data-theme="light"]) .studysnap-quick {
+  --quick-surface: #fffdfb;
+  --quick-text: #25232c;
+  --quick-muted: #605c6b;
+  --quick-accent: #65449b;
+  --quick-line: #d8d3df;
+  --quick-hover: #eee8f6;
+}
+
+.studysnap-quick.studysnap-quick-fallback {
+  position: fixed;
+  inset-block-start: 12px;
+  inset-inline-end: 64px;
+  z-index: 40;
+}
+
+.studysnap-quick button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.studysnap-quick button:focus-visible {
+  outline: 2px solid var(--quick-accent);
+  outline-offset: 2px;
+}
+
+.studysnap-quick-trigger {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--quick-line);
+  border-radius: 7px;
+  background: var(--quick-surface);
+}
+
+.studysnap-quick-trigger::before {
+  width: 10px;
+  height: 14px;
+  background: var(--quick-accent);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 73%, 0 100%);
+  content: "";
+}
+
+.studysnap-quick-trigger:hover,
+.studysnap-quick-trigger[aria-expanded="true"] { background: var(--quick-hover); }
+
+.studysnap-quick-menu {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-end: 0;
+  z-index: 60;
+  width: min(248px, calc(100vw - 84px));
+  padding: 5px 8px;
+  border: 1px solid var(--quick-line);
+  border-radius: 9px;
+  background: var(--quick-surface);
+  color: var(--quick-text);
+  box-shadow: 0 8px 22px #17132440;
+}
+
+.studysnap-quick-menu[hidden], .studysnap-quick-menu p[hidden] { display: none; }
+.studysnap-quick-menu header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  padding: 4px;
+  border-bottom: 1px solid var(--quick-line);
+}
+
+.studysnap-quick-menu .studysnap-quick-open {
+  min-height: 28px;
+  padding: 4px 0;
+  color: var(--quick-accent);
+  font-size: 12px;
+}
+
+.studysnap-quick-open:hover { text-decoration: underline; }
+.studysnap-quick-menu ul {
+  margin: 4px 0;
+  padding: 0;
+  max-height: min(280px, 55vh);
+  overflow: auto;
+  list-style: none;
+}
+
+.studysnap-quick-menu li button {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.studysnap-quick-menu li button:hover { background: var(--quick-hover); }
+.studysnap-quick-menu p { margin: 7px 4px; color: var(--quick-muted); font-size: 12px; }

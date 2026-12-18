@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>StudySnap</title>
+    <link rel="stylesheet" href="sidepanel.css">
+    <script src="sidepanel.js" type="module"></script>
+  </head>
+  <body>
+    <header class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>StudySnap</span>
+      <a class="library-link" href="revision.html" target="_blank" rel="noopener">Revision library ↗</a>
+    </header>
+
+    <main>
+      <section id="library" aria-labelledby="bookmarks-heading">
+        <header class="view-header">
+          <h1 id="bookmarks-heading" tabindex="-1">Bookmarks</h1>
+          <p class="view-description" id="library-chat" hidden>
+            <span id="conversation-title"></span><span id="bookmark-count" class="bookmark-count" hidden></span>
+          </p>
+          <button type="button" id="new-bookmark" class="button primary" disabled>
+            <span aria-hidden="true">+</span> <span id="new-bookmark-label">New bookmark</span>
+          </button>
+        </header>
+        <p id="library-feedback" class="notice" role="status" hidden></p>
+        <p id="bookmarks-status" class="empty-state" role="status">Open a ChatGPT conversation to see its bookmarks.</p>
+        <div id="bookmark-list"></div>
+      </section>
+
+      <section id="topic-selection" hidden aria-labelledby="topic-heading">
+        <button type="button" id="back-to-bookmarks" class="text-button back-button">
+          <span aria-hidden="true">←</span> Bookmarks
+        </button>
+        <header class="view-header">
+          <h1 id="topic-heading" tabindex="-1">New bookmark</h1>
+          <p id="editor-chat" class="view-description"></p>
+        </header>
+
+        <form id="bookmark-form">
+          <label class="field-label" for="bookmark-name">Topic name</label>
+          <input id="bookmark-name" type="text" maxlength="100" placeholder="e.g. Red-black trees" required>
+
+          <dl class="topic-endpoints">
+            <div class="endpoint" id="start-endpoint">
+              <dt>Start message</dt>
+              <dd id="topic-start">Choose a message in the chat.</dd>
+              <dd class="endpoint-action"><button type="button" data-clear-endpoint="start" class="text-button" hidden>Clear start</button></dd>
+            </div>
+            <div class="endpoint" id="end-endpoint">
+              <dt>End message</dt>
+              <dd id="topic-end">Choose a message in the chat.</dd>
+              <dd class="endpoint-action"><button type="button" data-clear-endpoint="end" class="text-button" hidden>Clear end</button></dd>
+            </div>
+          </dl>
+          <p id="topic-instructions" class="form-hint" role="status"></p>
+          <p id="save-feedback" class="form-hint error" role="status" hidden></p>
+          <div class="editor-actions">
+            <button id="save-bookmark" class="button primary" type="submit" disabled>Save bookmark</button>
+            <button type="button" data-clear-endpoint="both" class="text-button" hidden>Clear both</button>
+          </div>
+        </form>
+      </section>
+
+      <details class="diagnostics">
+        <summary>Detection details</summary>
+        <p id="detection-status" role="status">Checking the active tab…</p>
+        <dl id="message-counts" hidden>
+          <div><dt>Your messages</dt><dd id="user-count">0</dd></div>
+          <div><dt>ChatGPT replies</dt><dd id="assistant-count">0</dd></div>
+        </dl>
+      </details>
+    </main>
+
+    <template id="bookmark-card-template">
+      <li class="bookmark-card">
+        <div class="bookmark-card-header">
+          <h2></h2>
+          <details class="bookmark-options">
+            <summary>⋯</summary>
+            <div class="bookmark-options-panel">
+              <button type="button" data-save-revision>Save for revision</button>
+              <button type="button" data-rename>Rename</button>
+            </div>
+          </details>
+        </div>
+        <div class="bookmark-actions">
+          <button type="button" class="button" data-jump="start"><span class="jump-arrow" aria-hidden="true">↑</span> Go to start</button>
+          <button type="button" class="button" data-jump="end"><span class="jump-arrow" aria-hidden="true">↓</span> Go to end</button>
+        </div>
+        <div class="bookmark-feedback" hidden>
+          <span role="status"></span>
+          <button type="button" class="text-button" data-stop-jump hidden>Stop search</button>
+        </div>
+        <div class="bookmark-feedback" data-revision-feedback hidden>
+          <span role="status"></span>
+          <button type="button" class="text-button" data-stop-revision hidden>Stop saving</button>
+        </div>
+        <a class="open-revision" target="_blank" rel="noopener" hidden>Open revision ↗</a>
+      </li>
+    </template>
+  </body>
+</html>

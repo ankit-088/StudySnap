@@ -1,0 +1,427 @@
+const revisionTags = new Set([
+  "A", "B", "BLOCKQUOTE", "BR", "CODE", "DD", "DEL", "DIV", "DL", "DT", "EM", "H1", "H2", "H3", "H4", "H5", "H6", "HR",
+  "I", "KBD", "LI", "OL", "P", "PRE", "S", "STRONG", "SUB", "SUP", "TABLE", "TBODY", "TD", "TH", "THEAD", "TR", "UL",
+]);
+const revisionMedia = new Set(["AUDIO", "IFRAME", "PICTURE", "VIDEO"]);
+const excludedRevisionContent = '[hidden], [aria-hidden="true"], [inert], [data-markdown-copy="exclude"], [data-conversation-role], ' +
+  'button, input, textarea, select, [role="button"], script, style, template, noscript, .studysnap-message-controls';
+
+// Resolve page-dependent colours before rasterizing the diagram in an isolated image.
+function diagramSource(svg) {
+  const clone = svg.cloneNode(true);
+  const originals = [svg, ...svg.querySelectorAll("*")];
+  for (const [index, node] of [clone, ...clone.querySelectorAll("*")].entries()) {
+    if (node.matches("script, style, foreignObject, animate, animateTransform, set, image")) {
+      node.remove();
+      continue;
+    }
+    const style = getComputedStyle(originals[index]);
+    for (const attr of [...node.attributes]) {
+      if (/^on|^style$|^class$/i.test(attr.name) ||
+          (attr.localName === "href" && !attr.value.startsWith("#"))) node.removeAttribute(attr.name);
+    }
+    for (const key of ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "opacity",
+      "font-size", "font-family", "font-weight", "text-anchor", "color"]) {
+      const value = style.getPropertyValue(key);
+      if (value && !value.includes("url(")) node.style.setProperty(key, value);
+    }
+  }
+  const rect = svg.getBoundingClientRect();
+  const width = rect.width || svg.viewBox.baseVal.width || 24;
+  const height = rect.height || svg.viewBox.baseVal.height || 24;
+  if (!clone.hasAttribute("viewBox")) clone.setAttribute("viewBox", "0 0 " + width + " " + height);
+  clone.setAttribute("width", Math.ceil(width * 2));
+  clone.setAttribute("height", Math.ceil(height * 2));
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone));
+}
+
+async function readRevisionImage(image) {
+  const canvas = document.createElement("canvas");
+  function encode(photo) {
+    const width = photo.naturalWidth || photo.width;
+    const height = photo.naturalHeight || photo.height;
+    const scale = Math.min(1, 2048 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext("2d").drawImage(photo, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/webp", 0.9);
+  }
+  let timer;
+  try {
+    if (image.localName === "canvas") return encode(image);
+    const source = image.localName === "svg" ? diagramSource(image) : image.currentSrc || image.src;
+    if (!source) return null;
+    if (image.complete && image.naturalWidth) {
+      try {
+        return encode(image);
+      } catch {
+        // A cross-origin preview may allow an anonymous CORS load.
+      }
+    }
+    if (source.startsWith("https://images.openai.com/")) {
+      const thumbnail = await chrome.runtime.sendMessage({ type: "studysnap:thumbnail", source });
+      if (thumbnail) return thumbnail;
+    }
+    const photo = new Image();
+    if (new URL(source, document.baseURI).protocol === "https:") photo.crossOrigin = "anonymous";
+    photo.src = source;
+    const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(false), 6000); });
+    if (await Promise.race([photo.decode().then(() => true), timeout])) return encode(photo);
+  } catch {
+    // Expired or restricted images retain their place in the message.
+  } finally {
+    clearTimeout(timer);
+    canvas.width = 0;
+  }
+  return null;
+}
+
+function captureMessageMarkup(element, totals, images = []) {
+  // Build the snapshot in an inert fragment. Copy only supported text and formatting.
+  const output = document.createElement("div");
+  function copy(node, parent) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parent.append(document.createTextNode(node.data));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (node.matches(excludedRevisionContent)) {
+      if (node.matches('button, [role="button"], [data-markdown-copy="exclude"]')) {
+        for (const image of node.querySelectorAll("img")) copy(image, parent);
+      }
+      return;
+    }
+    const tag = node.tagName.toUpperCase();
+    if (["IMG", "SVG", "CANVAS"].includes(tag)) {
+      if (node.closest('[hidden], [aria-hidden="true"], [inert], .studysnap-message-controls')) return;
+      const rect = node.getBoundingClientRect();
+      if (tag === "IMG" && /\/favicons?[/?.]|\/favicon$/i.test(node.currentSrc || node.src) &&
+          Math.max(rect.width, rect.height) <= 40) return;
+      const inline = tag === "SVG" && Math.max(rect.width, rect.height) <= 40;
+      const marker = document.createElement("span");
+      marker.dataset.revisionImage = images.length;
+      marker.textContent = "[Image unavailable]";
+      const alt = node.alt || node.getAttribute("aria-label") || node.querySelector("title")?.textContent || "";
+      images.push({ image: node, alt: alt.slice(0, 200), inline });
+      parent.append(marker);
+      return;
+    }
+    if (tag === "PICTURE" && node.querySelector("img")) {
+      copy(node.querySelector("img"), parent);
+      return;
+    }
+    if (tag === "SPAN" && node.classList.contains("katex")) {
+      const math = node.querySelector("math");
+      if (math) {
+        const formula = math.cloneNode(true);
+        for (const child of formula.querySelectorAll("annotation, annotation-xml, script, style")) child.remove();
+        for (const child of [formula, ...formula.querySelectorAll("*")]) {
+          for (const name of child.getAttributeNames()) child.removeAttribute(name);
+        }
+        parent.append(formula);
+        return;
+      }
+    }
+    if (revisionMedia.has(tag)) {
+      totals.omittedMedia += 1;
+      parent.append(document.createTextNode("[" + tag.toLowerCase() + " unavailable offline]"));
+      return;
+    }
+
+    const saved = revisionTags.has(tag) ? document.createElement(tag === "A" ? "span" : tag.toLowerCase()) : parent;
+    if (tag === "CODE") {
+      const pre = node.closest("pre");
+      const language = [...node.classList, ...(pre?.classList ?? [])].find((name) => /^language-[a-z0-9_+-]{1,32}$/i.test(name));
+      const hint = node.dataset.language || pre?.dataset.language;
+      if (language) saved.className = language;
+      else if (hint && /^[a-z0-9_+-]{1,32}$/i.test(hint)) saved.className = "language-" + hint;
+    }
+    if (tag === "OL" && /^-?\d+$/.test(node.getAttribute("start") ?? "")) saved.setAttribute("start", node.getAttribute("start"));
+    if (tag === "PRE") totals.codeBlocks += 1;
+    for (const child of node.childNodes) copy(child, saved);
+    if (saved !== parent) parent.append(saved);
+  }
+
+  for (const child of element.childNodes) copy(child, output);
+  if (output.textContent.trim()) return output.innerHTML;
+
+  // Attachments can be wrapped in a button that the formatting pass excludes.
+  const media = element.querySelector("img, video, audio, canvas, picture");
+  if (media && !media.closest('[hidden], [aria-hidden="true"], .studysnap-message-controls')) {
+    totals.omittedMedia += 1;
+    return "[Media omitted]";
+  }
+  return "";
+}
+
+function hasCompleteLoadedRange(messages) {
+  const turnSelector = '[data-virtualized-turn], [data-testid^="conversation-turn-"]';
+  const turns = messages.map(({ element }) => element.closest(turnSelector));
+  if (turns.every((turn) => !turn)) return messages.every(({ element }) => !element.dataset.chatgptSearchUnitKey);
+  const first = turns[0];
+  const last = turns.at(-1);
+  if (!first || !last || turns.some((turn) => turn?.parentElement !== first.parentElement)) return false;
+
+  const loaded = new Set(turns);
+  for (let turn = first; turn; turn = turn.nextElementSibling) {
+    if (!loaded.has(turn)) return false;
+    if (turn === last) return true;
+  }
+  return false;
+}
+
+const incompleteRevision = "Couldn’t verify every message in this topic. Try again from the other marker.";
+const revisionMessageLoading = "A message has no text available to save. Try again when it loads.";
+
+async function copyRevisionRange(range, totals, sharedIndex = -1, cancelled = () => false) {
+  if (!hasCompleteLoadedRange(range)) {
+    return { error: incompleteRevision };
+  }
+  if (range.some(({ element }) => element.closest('[data-talvt-turn-state]:not([data-talvt-turn-state="complete"]), [data-is-streaming="true"]'))) {
+    return { error: "Wait for the reply to finish before saving this topic." };
+  }
+
+  const batchTotals = { codeBlocks: 0, omittedMedia: 0 };
+  const saved = range.filter((_, index) => index !== sharedIndex)
+    .map(({ key, role, element }) => {
+      const images = [];
+      return { key, role, html: captureMessageMarkup(element, batchTotals, images), images };
+    });
+  const empty = saved.find(({ html }) => !html);
+  if (empty) return { error: revisionMessageLoading, emptyKey: empty.key };
+  // Read each mounted batch before scrolling can unload the original images.
+  for (const message of saved) {
+    for (const item of message.images) {
+      if (cancelled()) return { error: "Revision capture stopped." };
+      const data = await readRevisionImage(item.image);
+      if (!data) {
+        const source = item.image.currentSrc || item.image.src;
+        if (typeof source === "string" && source.startsWith("https://")) {
+          const rect = item.image.getBoundingClientRect();
+          item.origin = new URL(source).hostname;
+          item.width = Math.round(rect.width);
+          item.height = Math.round(rect.height);
+        }
+        delete item.image;
+        totals.missingImages += 1;
+        continue;
+      }
+      delete item.image;
+      item.data = data;
+      totals.imageCount += 1;
+    }
+  }
+  if (cancelled()) return { error: "Revision capture stopped." };
+  totals.codeBlocks += batchTotals.codeBlocks;
+  totals.omittedMedia += batchTotals.omittedMedia;
+  return { saved };
+}
+
+function readRevisionWindow(scroller, start, end) {
+  const messages = getLoadedMessages().filter(({ element }) => scroller.contains(element));
+  const startMessage = findBookmarkedMessage(start);
+  const endMessage = findBookmarkedMessage(end);
+  return {
+    messages,
+    first: messages.findIndex(({ element }) => element === startMessage),
+    last: messages.findIndex(({ element }) => element === endMessage),
+  };
+}
+
+function connectedRevisionRange(messages, boundary, direction, target) {
+  let stop = boundary;
+  while (stop !== target) {
+    const next = stop + direction;
+    if (!messages[next]) break;
+    const pair = messages.slice(Math.min(stop, next), Math.max(stop, next) + 1);
+    if (!hasCompleteLoadedRange(pair)) break;
+    stop = next;
+  }
+  return {
+    range: messages.slice(Math.min(boundary, stop), Math.max(boundary, stop) + 1),
+    reachedTarget: stop === target,
+  };
+}
+
+function revisionScrollPosition(scroller, direction, frontier) {
+  const viewport = scroller.clientHeight;
+  const next = scroller.scrollTop + direction * viewport * 0.65;
+  const turn = frontier?.element.closest("[data-virtualized-turn]");
+  if (!hasViewport(turn)) return next;
+
+  // Move through the already copied turn while leaving its edge in the viewport for overlap.
+  const top = getScrollPosition(turn, scroller);
+  return direction > 0 ? Math.max(next, top + turn.offsetHeight - viewport * 0.65) :
+    Math.min(next, top - viewport * 0.35);
+}
+
+async function collectRevision({ conversationId, start, end }, cancelled, progress) {
+  if (getConversationId() !== conversationId) return { error: "Open this bookmark’s conversation before saving." };
+  const scroller = getConversationScroller();
+  const totals = { codeBlocks: 0, omittedMedia: 0, imageCount: 0, missingImages: 0 };
+  let { messages, first, last } = readRevisionWindow(scroller, start, end);
+  const complete = (saved) => ({ snapshot: { conversationId, captureVersion: 2, messages: saved, ...totals } });
+  const reversed = { error: "The saved start comes after the end in this chat." };
+  if (first === -1 && last === -1) {
+    return { error: "Couldn’t find either marker in the loaded messages.", retryFromStart: true };
+  }
+  if (first !== -1 && last !== -1 && first > last) return reversed;
+
+  const forward = first !== -1;
+  const direction = forward ? 1 : -1;
+  const unverified = () => ({ error: incompleteRevision, retryFromStart: !forward });
+  const withRetry = (result) => ({ ...result, retryFromStart: !forward && result.error === revisionMessageLoading });
+  const originalPosition = scroller.scrollTop;
+  const fromBottom = scroller.scrollHeight - scroller.clientHeight - originalPosition;
+  const jump = latestBookmarkJump;
+  const stillInChat = () => !document.hidden && getConversationId() === conversationId && scroller.isConnected && latestBookmarkJump === jump;
+  const stillCapturing = () => !cancelled() && stillInChat();
+  const deadline = performance.now() + 90000;
+  let lastConnectedPosition = originalPosition;
+  let misses = 0;
+  let boundaryHits = 0;
+  let renderRetries = 0;
+  try {
+    let initialBatch;
+    let initial;
+    for (let retry = 0; ; retry += 1) {
+      const boundary = forward ? first : last;
+      if (boundary < 0) return unverified();
+      initialBatch = connectedRevisionRange(messages, boundary, direction, forward ? last : first);
+      initial = await copyRevisionRange(initialBatch.range, totals, -1, () => !stillCapturing());
+      if (initial.error !== revisionMessageLoading || retry >= 5) break;
+      await revealRevisionMessage(initialBatch.range, initial.emptyKey);
+      if (!stillCapturing()) return { error: "Revision capture stopped." };
+      ({ messages, first, last } = readRevisionWindow(scroller, start, end));
+    }
+    if (initial.error) return withRetry(initial);
+    if (initialBatch.reachedTarget) return complete(initial.saved);
+    let saved = initial.saved;
+    const copiedKeys = new Set(saved.map(({ key }) => key).filter(Boolean));
+    let frontier = forward ? initialBatch.range.at(-1) : initialBatch.range[0];
+    progress(saved.length);
+    for (let attempt = 0; attempt < 300 && stillCapturing() && performance.now() < deadline; attempt += 1) {
+      if (!frontier.key) return unverified();
+      const position = scroller.scrollTop;
+      const height = scroller.scrollHeight;
+      const range = Math.max(0, height - scroller.clientHeight);
+      const next = renderRetries ? position : misses ? lastConnectedPosition + direction * Math.max(1, scroller.clientHeight * 0.65 / misses) :
+        revisionScrollPosition(scroller, direction, frontier);
+      scroller.scrollTop = Math.max(0, Math.min(range, next));
+      await new Promise((resolve) => setTimeout(resolve, misses || renderRetries ? 380 : 270));
+      if (!stillCapturing()) break;
+
+      const batch = readRevisionWindow(scroller, start, end);
+      const boundaryIndex = batch.messages.findIndex(({ key, role }) => key === frontier.key && role === frontier.role);
+      if (boundaryIndex === -1) {
+        renderRetries = 0;
+        misses += 1;
+        if (misses >= 6) break;
+        continue;
+      }
+
+      lastConnectedPosition = scroller.scrollTop;
+      misses = 0;
+      const target = forward ? batch.last : batch.first;
+      if (target !== -1 && (target - boundaryIndex) * direction < 0) return reversed;
+      const connected = connectedRevisionRange(batch.messages, boundaryIndex, direction, target);
+      const update = await copyRevisionRange(connected.range, totals, forward ? 0 : connected.range.length - 1, () => !stillCapturing());
+      if (update.error === revisionMessageLoading && renderRetries < 5) {
+        renderRetries += 1;
+        await revealRevisionMessage(connected.range, update.emptyKey);
+        continue;
+      }
+      if (update.error) return withRetry(update);
+      renderRetries = 0;
+      if (update.saved.some(({ key }) => key && copiedKeys.has(key))) {
+        return unverified();
+      }
+      frontier = forward ? connected.range.at(-1) : connected.range[0];
+      if (update.saved.length) {
+        for (const { key } of update.saved) if (key) copiedKeys.add(key);
+        saved = forward ? [...saved, ...update.saved] : [...update.saved, ...saved];
+        progress(saved.length);
+      }
+      if (connected.reachedTarget) return complete(saved);
+      const stalled = Math.abs(scroller.scrollTop - position) < 1 && scroller.scrollHeight === height && !update.saved.length;
+      boundaryHits = stalled ? boundaryHits + 1 : 0;
+      if (boundaryHits === 5) break;
+    }
+    return stillCapturing() ? unverified() : { error: "Revision capture stopped." };
+  } finally {
+    if (stillInChat()) {
+      const restored = fromBottom < scroller.clientHeight
+        ? scroller.scrollHeight - scroller.clientHeight - fromBottom : originalPosition;
+      scroller.scrollTo({ top: restored, behavior: "instant" });
+    }
+  }
+}
+
+async function revealRevisionMessage(range, key) {
+  const message = range.find((entry) => entry.key === key);
+  message?.element.scrollIntoView({ block: "nearest", behavior: "instant" });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+}
+
+async function captureRevision(request, cancelled, progress) {
+  const { conversationId, start, end } = request;
+  const scroller = getConversationScroller();
+  const originalPosition = scroller.scrollTop;
+  const fromBottom = scroller.scrollHeight - scroller.clientHeight - originalPosition;
+  const originalJump = latestBookmarkJump;
+  const result = await collectRevision(request, cancelled, progress);
+  if (!result.retryFromStart || cancelled() || document.hidden || getConversationId() !== conversationId ||
+      latestBookmarkJump !== originalJump) return result;
+
+  progress(0);
+  const jumpRequest = { conversationId, endpoint: start, companion: end, edge: "start", highlight: false };
+  let revisionJump = originalJump;
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      // ChatGPT remounts nearby turns after the previous scroll position is restored.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (latestBookmarkJump !== revisionJump || cancelled() || document.hidden || getConversationId() !== conversationId) {
+        return { error: "Revision capture stopped." };
+      }
+      const finding = jumpToBookmark(jumpRequest, cancelled);
+      revisionJump = latestBookmarkJump;
+      const found = await finding;
+      if (found === "found") return await collectRevision(request, cancelled, progress);
+      if (found === "interrupted") return { error: "Revision capture stopped." };
+    }
+    return { error: "Couldn’t load the saved start. Try Go to start, then save again." };
+  } finally {
+    if (!document.hidden && getConversationId() === conversationId && scroller.isConnected &&
+        latestBookmarkJump === revisionJump) {
+      const restored = fromBottom < scroller.clientHeight
+        ? scroller.scrollHeight - scroller.clientHeight - fromBottom : originalPosition;
+      scroller.scrollTo({ top: restored, behavior: "instant" });
+    }
+  }
+}
+
+let capturingRevision = false;
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "studysnap:revision-capture") return;
+
+  let disconnected = false;
+  let started = false;
+  port.onDisconnect.addListener(() => { disconnected = true; });
+  const send = (message) => { if (!disconnected) port.postMessage(message); };
+  port.onMessage.addListener(async (request) => {
+    if (started) return;
+    started = true;
+    if (capturingRevision) {
+      send({ error: "StudySnap is already saving a topic in this tab." });
+      return;
+    }
+    capturingRevision = true;
+    try {
+      send(await captureRevision(request, () => disconnected, (count) => send({ count })));
+    } catch {
+      send({ error: "Couldn’t capture this topic. Try again." });
+    } finally {
+      capturingRevision = false;
+    }
+  });
+});

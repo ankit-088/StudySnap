@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; connect-src 'none'; base-uri 'none'">
+  <title>Revision library · StudySnap</title>
+  <link rel="icon" href="icons/studysnap-32.png">
+  <link rel="stylesheet" href="revision.css">
+  <script src="vendor/highlight/highlight.min.js"></script>
+  <script type="module" src="revision.js"></script>
+</head>
+<body>
+  <aside>
+    <header><img src="icons/studysnap-32.png" alt="">StudySnap</header>
+    <nav aria-label="Saved revisions"></nav>
+  </aside>
+  <main tabindex="-1">
+    <div id="conversation"></div>
+    <h1></h1>
+    <p id="summary" role="status"></p>
+    <div id="export-controls" hidden>
+      <button id="export-revision" type="button">Export to folder</button>
+      <p id="export-status" role="status"></p>
+    </div>
+    <section aria-label="Saved messages"></section>
+  </main>
+  <dialog id="preview" aria-label="Full image">
+    <button type="button" aria-label="Close image">×</button>
+    <img alt="">
+  </dialog>
+</body>
+</html>

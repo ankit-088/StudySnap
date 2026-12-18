@@ -1,0 +1,39 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.local.json
+
+# Keep personal exports outside the extension. Only track its two HTML pages.
+*.html
+!/revision.html
+!/sidepanel.html
+*.htm
+exports/
+revisions/
+screenshots/
+*.png
+!/icons/studysnap-*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.avif
+*.pdf
+
+# Development and packaging
+node_modules/
+dist/
+coverage/
+*.crx
+*.zip
+*.log
+*.tmp
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
