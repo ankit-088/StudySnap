@@ -147,49 +147,49 @@ async function jumpToBookmark({ conversationId: targetId, endpoint, companion, e
   const estimate = nearby
     ? getScrollPosition(nearby, initialScroller) + ((endpoint.scrollFraction ?? 0) - (companion.scrollFraction ?? 0)) * range
     : savedPosition;
-  let attempts = 0;
-  const deadline = performance.now() + 25000;
+  // A saved offset can drift as ChatGPT prepends history or resizes turns.
+  // Probe likely locations first, then sweep backwards from the newest turn
+  // so reaching the top can load older batches for either endpoint.
   const searches = [
-    { top: originalPosition, direction, limit: 16 },
-    { top: estimate - viewport / 4, direction: -direction, limit: 8 },
-    { top: (endpoint.scrollOffset ?? savedPosition) - viewport / 4, direction, limit: 8 },
-    { top: direction < 0 ? Infinity : 0, direction, limit: 120 },
+    { top: originalPosition, direction, limit: 3 },
+    ...(edge === "end" ? [{ top: Infinity, direction: -1, limit: 3 }] : []),
+    { top: estimate - viewport / 4, direction: -direction, limit: 3 },
+    { top: (endpoint.scrollOffset ?? savedPosition) - viewport / 4, direction, limit: 3 },
+    { top: Infinity, direction: -1, limit: Infinity },
   ];
 
+  const deadline = performance.now() + 180000;
   for (const search of searches) {
     let position = search.top;
-    let boundaryHeight;
-    let boundarySince;
-    let moves = 0;
-    while (moves < search.limit) {
+    const seen = new Set();
+    let previousTop = Infinity;
+    let lastProgress = performance.now();
+    for (let move = 0; move < search.limit && performance.now() < deadline; move++) {
       if (!stillInChat()) return "interrupted";
-      if (attempts >= 120 || performance.now() >= deadline) break;
       const scroller = getConversationScroller();
       const scrollRange = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       const top = Math.max(0, Math.min(scrollRange, position));
-      attempts += 1;
-      scroller.scrollTop = top;
+      scroller.scrollTo({ top, behavior: "instant" });
       await new Promise((resolve) => setTimeout(resolve, 280));
       if (!stillInChat()) return "interrupted";
 
       const message = findBookmarkedMessage(endpoint);
       if (message && await settleOnBookmark(message, endpoint, edge, stillInChat, highlight)) return "found";
 
+      if (!stillInChat()) return "interrupted";
+      if (search.limit === Infinity) {
+        // Ignore layout jitter. New message IDs or forward progress through
+        // a tall reply keep the scan alive, even past the old 25s limit.
+        const before = seen.size;
+        for (const { key } of getLoadedMessages()) if (key) seen.add(key);
+        if (seen.size > before || scroller.scrollTop < previousTop - 1) {
+          lastProgress = performance.now();
+          previousTop = scroller.scrollTop;
+        }
+        if (performance.now() - lastProgress >= 8000) break;
+      }
       if (!hasViewport(scroller)) continue;
       position = nextTurnPosition(scroller, search.direction);
-      const atBoundary = search.direction < 0 ? scroller.scrollTop <= 1 :
-        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
-      // At the top, ChatGPT can take several seconds to prepend older history.
-      // Keep checking the marker and resume from the newly loaded turns.
-      if (!atBoundary) {
-        moves += 1;
-        boundaryHeight = undefined;
-      } else if (boundaryHeight !== scroller.scrollHeight) {
-        boundaryHeight = scroller.scrollHeight;
-        boundarySince = performance.now();
-      } else if (performance.now() - boundarySince >= (search.direction < 0 ? 3500 : 600)) {
-        break;
-      }
     }
   }
 
