@@ -74,7 +74,7 @@ function showRevisionFeedback(row, bookmark) {
   const saved = bookmark.revision;
   const parts = [];
   if (saved?.stale) parts.push("Markers changed. Update your revision copy to match.");
-  if (saved?.missingImages) parts.push(saved.missingImages + " unavailable " + (saved.missingImages === 1 ? "image" : "images"));
+  if (saved?.missingImages && !saved.imageReport) parts.push(saved.missingImages + " unavailable " + (saved.missingImages === 1 ? "image" : "images"));
   if (saved?.omittedMedia) parts.push("media omitted");
   detail.textContent = feedback?.error && saved ? `${feedback.text} Previous copy kept.` : feedback?.text ?? parts.join(" · ");
   status.hidden = !detail.textContent;
@@ -101,7 +101,15 @@ function readRevisionFromTab(tabId, bookmark, pending, redraw) {
       if (!finished) reject(new Error(error?.message ?? "Revision tab disconnected"));
     });
     port.onMessage.addListener((message) => {
-      if (Number.isInteger(message.count)) {
+      if (message.imageProgress) {
+        const { stage, detected, verified } = message.imageProgress;
+        const labels = {
+          detect: "Detecting images", capture: "Capturing images", verify: "Verifying images",
+          recover: "Retrying missing images", report: "Preparing image report"
+        };
+        pending.text = labels[stage] + "… " + verified + " of " + detected + " verified so far";
+        redraw();
+      } else if (Number.isInteger(message.count)) {
         pending.text = message.count === -1 ? "Retrying missing images from the start…" :
           message.count ? `Reading topic… ${message.count} ${message.count === 1 ? "message" : "messages"} collected` :
           "Finding the start marker…";
@@ -140,10 +148,11 @@ async function saveForRevision(bookmark) {
     }
     if (!capture?.snapshot) throw new Error("Could not capture the revision");
     if ((!bookmark.revision?.stale || capture.snapshot.missingImages) && capture.snapshot.imageCount < bookmark.revision?.imageCount) {
-      setFeedback({ error: true, text: "Fewer images loaded this time. Refresh the chat and retry." });
+      const { imageCount, missingImages } = capture.snapshot;
+      setFeedback({ error: true, text: `Verified ${imageCount} of ${imageCount + missingImages} detected images, fewer than before. Refresh the chat and retry.` });
       return;
     }
-    pending.text = "Saving verified messages locally…";
+    pending.text = "Saving revision and image report locally…";
     showRevisionFeedback(rows.get(bookmark.id), bookmark);
     const result = await updateBookmark("save-revision", bookmark.id, { snapshot: capture.snapshot, version: bookmark.markerVersion });
     if (!isCurrent()) return;
@@ -274,6 +283,34 @@ function showRenameForm(row, bookmark, focus = false) {
   }
 }
 
+function showImageReport(row, report) {
+  const details = document.createElement("details");
+  details.className = "image-report";
+  const summary = document.createElement("summary");
+  summary.textContent = report.detected
+    ? `${report.verified} of ${report.detected} detected images verified`
+    : "No images detected";
+  details.append(summary);
+  const breakdown = document.createElement("p");
+  breakdown.textContent = report.detected
+    ? `${report.verified - report.recovered} verified immediately · ${report.recovered} recovered · ${report.failures.length} missing`
+    : "StudySnap found no supported images in the loaded messages.";
+  details.append(breakdown);
+  if (report.failures.length) {
+    const reasons = { source: "No image source loaded", capture: "Couldn’t read image", decode: "Unreadable image data" };
+    const list = document.createElement("ul");
+    for (const failure of report.failures) {
+      const li = document.createElement("li");
+      li.textContent = `Message ${failure.message}, image ${failure.image} · ${reasons[failure.reason]}`;
+      list.append(li);
+    }
+    const hint = document.createElement("p");
+    hint.textContent = "Open the original chat, check the missing images, then choose ⋯ → Update revision copy.";
+    details.append(list, hint);
+  }
+  row.querySelector(".stats").before(details);
+}
+
 function makeBookmarkRow(bookmark) {
   if (bookmark.deletedUntil) {
     const row = document.createElement("li");
@@ -292,6 +329,11 @@ function makeBookmarkRow(bookmark) {
   row.dataset.end = bookmark.end?.key;
   row.querySelector("small").textContent = bookmark.revision ? "Saved" : "Bookmark only";
   if (bookmark.revision) {
+    if (bookmark.revision.missingImages) {
+      row.classList.add("partial");
+      row.querySelector("small").textContent = "Saved with missing images";
+    }
+    if (bookmark.revision.imageReport) showImageReport(row, bookmark.revision.imageReport);
     const stats = row.querySelector(".stats");
     stats.hidden = false;
     for (const [name, field, unit] of [["message","messageCount","messages"], ["code","codeBlocks","code blocks"], ["image","imageCount","images"]]) {

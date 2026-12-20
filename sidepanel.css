@@ -312,3 +312,9 @@ body { min-height: 100vh; background: radial-gradient(ellipse 80% 220px at 50% 0
 #prompt p { color: var(--muted); margin: 8px 0 20px; }
 #prompt .editor-actions { justify-content: flex-end; gap: 20px; }
 #bookmark-name:read-only { color: var(--muted); }
+.image-report { color: var(--muted); font-size: 13px; margin-top: 10px; }
+.image-report summary { color: var(--accent); }
+.image-report p { margin-top: 6px; }
+#bookmark-list .image-report ul { max-height: 140px; overflow: auto; gap: 4px; margin-top: 8px; }
+.bookmark-card.partial .card-title small, .partial .image-report summary { color: light-dark(#914600, #ffca83); }
+.bookmark-card.partial:has(.stats:not([hidden])) small::before { background: #efa544; }

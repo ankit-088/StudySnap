@@ -30,6 +30,7 @@ async function updateBookmark({ action, id, title, snapshot, version, markers })
       Array.isArray(snapshot.messages) && snapshot.messages.length) {
     if ((!bookmark.revision?.stale || snapshot.missingImages) && bookmark.revision?.imageCount && snapshot.imageCount < bookmark.revision.imageCount) return false;
     const revision = {
+      imageReport: snapshot.imageReport,
       imageCount: snapshot.imageCount ?? 0,
       missingImages: snapshot.missingImages ?? 0,
       savedAt: now,

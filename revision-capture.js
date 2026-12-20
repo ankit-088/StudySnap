@@ -35,7 +35,7 @@ function diagramSource(svg) {
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone));
 }
 
-async function readRevisionImage(image, cancelled, cache) {
+async function readRevisionImage(image, cancelled, cache, skipPreview = false) {
   const canvas = document.createElement("canvas");
   function encode(photo) {
     const width = photo.naturalWidth || photo.width;
@@ -49,7 +49,7 @@ async function readRevisionImage(image, cancelled, cache) {
   let timer;
   try {
     if (image.localName === "canvas") return encode(image);
-    if (image.complete && image.naturalWidth > 1) {
+    if (!skipPreview && image.complete && image.naturalWidth > 1) {
       try {
         return encode(image);
       } catch {
@@ -65,7 +65,7 @@ async function readRevisionImage(image, cancelled, cache) {
         const url = new URL(value, document.baseURI);
         if (!["https:", "blob:", "data:"].includes(url.protocol)) continue;
         const source = url.href;
-        if (url.origin === "https://images.openai.com" && url.protocol === "https:") {
+        if (!skipPreview && url.origin === "https://images.openai.com" && url.protocol === "https:") {
           if (!cache.has(source)) cache.set(source, chrome.runtime.sendMessage({
             type: "studysnap:thumbnail", source
           }).catch(() => null));
@@ -222,7 +222,54 @@ function hasCompleteLoadedRange(messages) {
 const incompleteRevision = "Couldn’t verify every message in this topic. Try again from the other marker.";
 const revisionMessageLoading = "A message has no text available to save. Try again when it loads.";
 
-async function copyRevisionRange(range, totals, sharedIndex = -1, cancelled = () => false) {
+// Verify the encoded bytes the offline viewer will receive, independent of
+// whether the source element happened to display on ChatGPT.
+async function verifyImageData(data) {
+  if (typeof data !== "string" || !/^data:image\/(webp|png);base64,[a-z0-9+/]+=*$/i.test(data)) return false;
+  const probe = new Image();
+  try {
+    probe.src = data;
+    await probe.decode();
+    return probe.naturalWidth > 0 && probe.naturalHeight > 0 &&
+      (probe.naturalWidth > 1 || probe.naturalHeight > 1);
+  } catch {
+    return false;
+  } finally {
+    probe.removeAttribute("src");
+  }
+}
+
+async function captureImage(item, cancelled, cache) {
+  const data = await readRevisionImage(item.image, cancelled, cache, item.failure === "decode");
+  if (data && await verifyImageData(data)) {
+    item.data = data;
+    if (item.failure) item.recovered = true;
+    delete item.failure;
+  } else {
+    const node = item.image;
+    const noSource = node.localName === "img" && !node.currentSrc && !node.src &&
+      !node.dataset.src && !node.dataset.lazySrc;
+    item.failure = data || item.failure === "decode" ? "decode" : noSource ? "source" : "capture";
+  }
+}
+
+function imageReport(snapshot) {
+  const report = { detected: 0, verified: 0, recovered: 0, failures: [] };
+  snapshot.messages.forEach((message, m) => {
+    message.images.forEach((item, i) => {
+      report.detected++;
+      if (item.data) {
+        report.verified++;
+        if (item.recovered) report.recovered++;
+      } else {
+        report.failures.push({ message: m + 1, image: i + 1, reason: item.failure || "capture" });
+      }
+    });
+  });
+  return report;
+}
+
+async function copyRevisionRange(range, totals, sharedIndex = -1, cancelled = () => false, progress = () => {}) {
   if (!hasCompleteLoadedRange(range)) {
     return { error: incompleteRevision };
   }
@@ -240,22 +287,34 @@ async function copyRevisionRange(range, totals, sharedIndex = -1, cancelled = ()
   if (empty) return { error: revisionMessageLoading, emptyKey: empty.key };
   // Read each mounted batch before scrolling can unload the original images.
   const items = saved.flatMap(message => message.images);
+  const detected = totals.imageCount + totals.missingImages + items.length;
+  let verified = totals.imageCount;
+  let checked = 0;
+  const notify = stage => progress({ stage, detected, verified });
+  if (items.length) notify("detect");
   const cache = new Map();
   let cursor = 0;
   async function worker() {
     while (cursor < items.length && !cancelled()) {
       const item = items[cursor++];
-      item.data = await readRevisionImage(item.image, cancelled, cache);
+      await captureImage(item, cancelled, cache);
+      if (item.data) verified++;
+      checked++;
+      if (checked % 4 === 0 || checked === items.length) notify("verify");
     }
   }
+  if (items.length) notify("capture");
   await Promise.all(Array.from({ length: Math.min(items.length, 4) }, worker));
   cache.clear();
   for (const item of items) {
     if (cancelled()) return { error: "Revision capture stopped." };
     if (!item.data && item.image.localName === "img") {
+      notify("recover");
       await revealImage(item.image, cancelled);
       recordFrame(item);
-      item.data = await readRevisionImage(item.image, cancelled, cache);
+      if (cancelled()) return { error: "Revision capture stopped." };
+      await captureImage(item, cancelled, cache);
+      if (item.data) verified++;
     }
     if (item.data) totals.imageCount++;
     else totals.missingImages++;
@@ -310,7 +369,7 @@ async function collectRevision({ conversationId, start, end }, cancelled, progre
   const scroller = getConversationScroller();
   const totals = { codeBlocks: 0, omittedMedia: 0, imageCount: 0, missingImages: 0 };
   let { messages, first, last } = readRevisionWindow(scroller, start, end);
-  const complete = (saved) => ({ snapshot: { conversationId, captureVersion: 3, messages: saved, ...totals } });
+  const complete = (saved) => ({ snapshot: { conversationId, captureVersion: 4, messages: saved, ...totals } });
   const reversed = { error: "The saved start comes after the end in this chat." };
   if (first === -1 && last === -1) {
     return { error: "Couldn’t find either marker in the loaded messages.", retryFromStart: true };
@@ -331,7 +390,7 @@ async function collectRevision({ conversationId, start, end }, cancelled, progre
   async function captureBatch(range, sharedIndex) {
     const started = performance.now();
     const position = scroller.scrollTop;
-    const result = await copyRevisionRange(range, totals, sharedIndex, () => !stillCapturing());
+    const result = await copyRevisionRange(range, totals, sharedIndex, () => !stillCapturing(), progress);
     deadline += performance.now() - started;
     if (stillCapturing() && scroller.scrollTop !== position) {
       scroller.scrollTo({ top: position, behavior: "instant" });
@@ -439,7 +498,7 @@ function recoverRevisionImages(first, retry) {
     message.images.forEach((image, i) => {
       const replacement = other.images[i];
       if (image.data || !replacement.data || image.inline !== replacement.inline) return;
-      message.images[i] = replacement;
+      message.images[i] = { ...replacement, recovered: true };
       first.snapshot.imageCount++;
       first.snapshot.missingImages--;
     });
@@ -476,9 +535,18 @@ async function captureRevision(request, cancelled, progress) {
         if (cancelled() || document.hidden || latestBookmarkJump !== revisionJump || getConversationId() !== conversationId) {
           return { error: "Revision capture stopped." };
         }
-        const retry = await collectRevision(request, cancelled, progress);
+        const retry = await collectRevision(request, cancelled, recover ? () => {} : progress);
         if (cancelled() || document.hidden || latestBookmarkJump !== revisionJump || getConversationId() !== conversationId) {
           return { error: "Revision capture stopped." };
+        }
+        // Navigation retries can be the first pass that actually finds the topic.
+        if (!recover && retry.snapshot?.missingImages) {
+          progress(-1);
+          const extra = await collectRevision(request, cancelled, () => {});
+          if (cancelled() || document.hidden || latestBookmarkJump !== revisionJump || getConversationId() !== conversationId) {
+            return { error: "Revision capture stopped." };
+          }
+          return recoverRevisionImages(retry, extra);
         }
         return recoverRevisionImages(result, retry);
       }
@@ -512,7 +580,16 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     capturingRevision = true;
     try {
-      send(await captureRevision(request, () => disconnected, (count) => send({ count })));
+      const result = await captureRevision(request, () => disconnected, value =>
+        send(typeof value === "number" ? { count: value } : { imageProgress: value }));
+      if (result.snapshot) {
+        const report = imageReport(result.snapshot);
+        result.snapshot.imageReport = report;
+        result.snapshot.imageCount = report.verified;
+        result.snapshot.missingImages = report.failures.length;
+        send({ imageProgress: { stage: "report", detected: report.detected, verified: report.verified } });
+      }
+      send(result);
     } catch {
       send({ error: "Couldn’t capture this topic. Try again." });
     } finally {
