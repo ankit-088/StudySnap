@@ -190,3 +190,49 @@ chrome.runtime.onConnect.addListener(panel => {
     source.postMessage({ conversationId, start, end });
   });
 });
+
+// Keep the write and any rollback alive if the viewer closes mid-export.
+self.addEventListener("message", event => {
+  if (event.data?.type !== "studysnap:export" || !event.ports[0] ||
+      event.source?.url?.split("#")[0] !== chrome.runtime.getURL("revision.html")) return;
+  const { root, folderName, title, file } = event.data;
+  event.waitUntil(writeExport(root, folderName, title, file).then(
+    result => event.ports[0].postMessage(result),
+    () => event.ports[0].postMessage({ failed: true })
+  ));
+});
+
+async function writeExport(root, folderName, title, file) {
+  const folder = await root.getDirectoryHandle(folderName, { create: true });
+  return navigator.locks.request("studysnap-folder-export", async () => {
+    const occupied = new Set();
+    for await (const name of folder.keys()) occupied.add(name.toLowerCase());
+    let name = title + ".html";
+    for (let copy = 2; occupied.has(name.toLowerCase()); copy += 1) {
+      name = title + " (" + copy + ").html";
+    }
+    const handle = await folder.getFileHandle(name, { create: true });
+    let writable;
+    try {
+      writable = await handle.createWritable();
+      await writable.write(file);
+      await writable.close();
+    } catch (error) {
+      await writable?.abort().catch(() => {});
+      // Creating the handle leaves an empty file even when the write aborts.
+      // Only remove this attempt's empty entry, never a completed export.
+      try {
+        const entry = await folder.getFileHandle(name);
+        if (await entry.isSameEntry(handle) && (await entry.getFile()).size === 0) {
+          await folder.removeEntry(name);
+        }
+      } catch (cleanupError) {
+        if (cleanupError.name !== "NotFoundError") {
+          return { cleanupFailed: true, name };
+        }
+      }
+      throw error;
+    }
+    return { path: [root.name, folderName, name].join(" / ") };
+  });
+}

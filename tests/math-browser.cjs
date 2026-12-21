@@ -70,17 +70,14 @@ test("capture, read and export math without network access", async t => {
   assert.deepEqual(await check(viewer, "dark"), expected);
   // Replace only the OS directory picker. Exercise the real Export button and writer.
   await viewer.evaluate(() => {
-    window.showDirectoryPicker = async () => ({
-      name: "QA", getDirectoryHandle: async () => ({
-        keys: () => [], getFileHandle: async () => ({ createWritable: async () => ({
-          write: async blob => { window.file = await blob.text(); }, close: async () => {},
-        }) }),
-      }),
-    });
+    window.showDirectoryPicker = () => navigator.storage.getDirectory();
   });
   await viewer.click("#export-revision");
-  await viewer.waitForFunction(() => window.file);
-  const exported = await viewer.evaluate(() => window.file);
+  await viewer.waitForFunction(() => document.querySelector("#export-status").textContent.includes("Exported"));
+  const exported = await viewer.evaluate(async () => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("QA");
+    return (await (await folder.getFileHandle("Math.html")).getFile()).text();
+  });
   assert.doesNotMatch(exported, /<script\b|chrome-extension:\/\//i);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "studysnap-math-"));
   const file = path.join(dir, "math.html");

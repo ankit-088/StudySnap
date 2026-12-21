@@ -406,26 +406,19 @@ function buildExport() {
   return new Blob(["<!doctype html>\n", root.outerHTML], { type: "text/html;charset=utf-8" });
 }
 
+// Structured cloning passes the folder handle and Blob without JSON size limits.
 async function writeExport(root, folderName, title, file) {
-  const folder = await root.getDirectoryHandle(folderName, { create: true });
-  return navigator.locks.request("studysnap-folder-export", async () => {
-    const occupied = new Set();
-    for await (const name of folder.keys()) occupied.add(name.toLowerCase());
-    let name = title + ".html";
-    for (let copy = 2; occupied.has(name.toLowerCase()); copy += 1) {
-      name = title + " (" + copy + ").html";
-    }
-    const handle = await folder.getFileHandle(name, { create: true });
-    const writable = await handle.createWritable();
-    try {
-      await writable.write(file);
-      await writable.close();
-    } catch (error) {
-      await writable.abort().catch(() => {});
-      throw error;
-    }
-    return [root.name, folderName, name].join(" / ");
-  });
+  const { active } = await navigator.serviceWorker.ready;
+  const { port1, port2 } = new MessageChannel();
+  try {
+    return await new Promise((resolve, reject) => {
+      port1.onmessage = event => resolve(event.data);
+      port1.onmessageerror = reject;
+      active.postMessage({ type: "studysnap:export", root, folderName, title, file }, [port2]);
+    });
+  } finally {
+    port1.close();
+  }
 }
 
 exportButton.addEventListener("click", async () => {
@@ -453,8 +446,12 @@ exportButton.addEventListener("click", async () => {
     }
     const file = buildExport();
     report("Writing the revision…");
-    const path = await writeExport(folder, folderName, title, file);
-    report("Exported to " + path);
+    const result = await writeExport(folder, folderName, title, file);
+    if (result.cleanupFailed) {
+      report("Export failed. Check the folder for an empty file named " + result.name + ".");
+    } else if (!result.path) {
+      report("Couldn’t write the revision. Choose a writable folder and try again.");
+    } else report("Exported to " + result.path);
   } catch (error) {
     report(error.name === "AbortError"
       ? "Folder selection cancelled. Choose a writable folder to export."
