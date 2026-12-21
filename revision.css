@@ -86,6 +86,8 @@ main > h1 { font-size: clamp(28px, 3vw, 38px); line-height: 1.2; letter-spacing:
 #summary { margin: 0 0 32px; color: var(--soft); font-size: 14px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
 article { margin: 0 0 36px; font: 17px/1.65 "Segoe UI", system-ui, sans-serif; }
 article img { display: block; max-width: 100%; height: auto; border-radius: 10px; margin: 12px 0; }
+img[data-paper="dark"] { background-color: #101218; }
+img[data-paper="light"] { background-color: #fff; }
 article img.inline-symbol { display: inline-block; width: 1.15em; vertical-align: middle; margin: 0 .45em 0 0; border-radius: 0; }
 .gallery {
   display: grid;

@@ -30,8 +30,14 @@ function diagramSource(svg) {
   const width = rect.width || svg.viewBox.baseVal.width || 24;
   const height = rect.height || svg.viewBox.baseVal.height || 24;
   if (!clone.hasAttribute("viewBox")) clone.setAttribute("viewBox", "0 0 " + width + " " + height);
-  clone.setAttribute("width", Math.ceil(width * 2));
-  clone.setAttribute("height", Math.ceil(height * 2));
+  // Responsive SVGs can inherit percentage sizing. Give the isolated image
+  // an explicit pixel viewport instead of Chrome's 300 x 150 fallback.
+  const scale = Math.min(3, 3072 / Math.max(width, height));
+  for (const [name, size] of [["width", width], ["height", height]]) {
+    const pixels = Math.max(1, Math.round(size * scale));
+    clone.setAttribute(name, pixels);
+    clone.style.setProperty(name, pixels + "px", "important");
+  }
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone));
 }
 
@@ -40,11 +46,30 @@ async function readRevisionImage(image, cancelled, cache, skipPreview = false) {
   function encode(photo) {
     const width = photo.naturalWidth || photo.width;
     const height = photo.naturalHeight || photo.height;
-    const scale = Math.min(1, 2048 / Math.max(width, height));
+    // An SVG in an <img> can have only a viewBox. Its "natural" size
+    // then fits 300 x 150 even when the chat displays it much larger.
+    const vectorImage = image.localName === "img" &&
+      /^(?:data:image\/svg\+xml[,;]|https:\/\/[^?#]+\.svg(?:[?#]|$))/i.test(photo.currentSrc || photo.src);
+    const drawing = vectorImage || image.localName === "svg" || image.localName === "canvas";
+    const desiredScale = vectorImage ? Math.max(1, 3 * image.getBoundingClientRect().width / width) : 1;
+    const scale = Math.min(desiredScale, (drawing ? 3072 : 2048) / Math.max(width, height));
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
-    canvas.getContext("2d").drawImage(photo, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/webp", 0.9);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    // Keep the original paper behind transparent drawings, including exports
+    // opened with a different system theme. Leave small inline icons transparent.
+    if (drawing && Math.max(width, height) > 120) {
+      for (let parent = image; parent; parent = parent.parentElement) {
+        const color = getComputedStyle(parent).backgroundColor;
+        if (!color.startsWith("rgb(")) continue;
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        break;
+      }
+    }
+    ctx.drawImage(photo, 0, 0, canvas.width, canvas.height);
+    return drawing ? canvas.toDataURL("image/png") : canvas.toDataURL("image/webp", 0.95);
   }
   let timer;
   try {

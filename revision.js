@@ -18,6 +18,30 @@ function label(tag, text) {
   return node;
 }
 
+// Older captures have no record of the chat theme. Sample transparent images
+// for light/dark lettering, ignoring coloured boxes and translucent fills.
+function setImagePaper(image) {
+  if (!image.naturalWidth || image.hasAttribute("data-paper")) return;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.min(320, image.naturalWidth);
+  canvas.height = Math.min(200, image.naturalHeight);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  let clear = 0, light = 0, dark = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 16) clear++;
+    if (pixels[i + 3] < 140) continue;
+    const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 60) continue;
+    if (g > 155) light++;
+    if (g < 100) dark++;
+  }
+  if (clear > canvas.width * canvas.height * 0.01 && light !== dark) {
+    image.dataset.paper = light > dark ? "dark" : "light";
+  }
+}
+
 // Parse in an inert template. Only the formatting emitted by StudySnap can enter the page.
 const formatting = new Set("B BLOCKQUOTE BR CODE DD DEL DIV DL DT EM H1 H2 H3 H4 H5 H6 HR I KBD LI OL P PRE S SPAN STRONG SUB SUP TABLE TBODY TD TH THEAD TR UL".split(" "));
 const mathTags = new Set("math semantics mrow mi mn mo mtext mspace mfrac msqrt mroot msub msup msubsup munder mover munderover mtable mtr mtd mstyle mpadded mphantom menclose".split(" "));
@@ -46,6 +70,7 @@ function messageBody(html, images = []) {
           }
         }
         image.loading = "lazy";
+        image.addEventListener("load", () => setImagePaper(image), { once: true });
         image.addEventListener("error", () => image.replaceWith("[Image unavailable]"));
         image.src = saved.data;
         node.replaceWith(image);
@@ -129,6 +154,7 @@ function arrangeImages(root) {
     photo.replaceWith(button);
     button.append(photo);
     button.addEventListener("click", () => {
+      fullImage.dataset.paper = photo.dataset.paper || "";
       fullImage.src = photo.src;
       fullImage.alt = photo.alt;
       preview.showModal();
@@ -360,8 +386,21 @@ exportButton.addEventListener("click", async () => {
   try {
     const folderName = safeFileName(conversation.textContent, "ChatGPT conversation");
     const title = safeFileName(heading.textContent, "Revision");
-    const file = buildExport();
     const folder = await window.showDirectoryPicker({ id: "studysnap-export", mode: "readwrite", startIn: "documents" });
+    if (current !== revision) return;
+    // Offscreen images may never have fired load. Resolve their backgrounds
+    // before cloning, since the standalone file runs without JavaScript.
+    report("Preparing images…");
+    const images = [...messages.querySelectorAll("img")];
+    for (let i = 0; i < images.length; i += 8) {
+      await Promise.all(images.slice(i, i + 8).map(async image => {
+        image.loading = "eager";
+        try { await image.decode(); } catch { return; }
+        setImagePaper(image);
+      }));
+      if (current !== revision) return;
+    }
+    const file = buildExport();
     report("Writing the revision…");
     const path = await writeExport(folder, folderName, title, file);
     report("Exported to " + path);
