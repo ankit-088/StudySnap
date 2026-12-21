@@ -9,7 +9,7 @@
   "content_scripts": [
     {
       "matches": ["https://chatgpt.com/*"],
-      "js": ["content.js", "navigation.js", "quick-bookmarks.js", "code-language.js", "revision-transfer.js", "revision-capture.js"],
+      "js": ["content.js", "navigation.js", "bookmark-index.js", "quick-bookmarks.js", "code-language.js", "revision-transfer.js", "revision-capture.js"],
       "css": ["content.css"]
     }
   ],

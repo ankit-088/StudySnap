@@ -432,13 +432,10 @@ async function loadBookmarks(returnFocusId) {
   if (!conversationId) return;
   const version = ++loadVersion;
   try {
-    const records = await chrome.storage.local.get(null);
+    const { bookmarks } = await readBookmarkIndex();
     if (version !== loadVersion) return;
     const now = Date.now();
-    const bookmarks = Object.entries(records)
-      .filter(([key]) => key.startsWith("bookmark:"))
-      .map(([, bookmark]) => bookmark)
-      .sort((a, b) => b.createdAt - a.createdAt);
+    bookmarks.sort((a, b) => b.createdAt - a.createdAt);
 
     const group = document.createElement("ul");
     group.setAttribute("aria-label", "Saved topics");

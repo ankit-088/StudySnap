@@ -11,6 +11,7 @@ const exportStatus = document.querySelector("#export-status");
 const topics = new Map();
 let current;
 let generation = 0;
+let renderVersion = 0;
 
 function label(tag, text) {
   const node = document.createElement(tag);
@@ -277,21 +278,18 @@ document.addEventListener("keydown", event => {
   }
 });
 
-function render(reset = false) {
+async function render(reset = false) {
   const id = location.hash.slice(1) || topics.keys().next().value;
   const topic = topics.get(id);
-  for (const link of nav.querySelectorAll("a")) {
-    if (link.hash === "#" + id) {
-      link.setAttribute("aria-current", "page");
-      link.parentElement.open = true;
-    }
-    else link.removeAttribute("aria-current");
+  nav.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  if (topic) {
+    topic.link.setAttribute("aria-current", "page");
+    topic.link.parentElement.open = true;
   }
-  if (!reset && current && current.id === id && current.savedAt === topic?.copy.savedAt &&
-      current.title === topic?.bookmark.title && current.stale === topic?.bookmark.revision?.stale) return;
-  messages.replaceChildren();
-  exportControls.hidden = !topic;
-  exportStatus.textContent = "";
+  const request = ++renderVersion;
+  const reuse = !reset && topic && current?.id === id &&
+    current.savedAt === topic.bookmark.revision?.savedAt && current.stale === topic.bookmark.revision?.stale;
+  if (reuse && current.title === topic.bookmark.title) return;
   conversation.textContent = topic?.bookmark.conversationTitle || "StudySnap";
   heading.textContent = topic?.bookmark.title || "Revision library";
   crumb.replaceChildren(conversation.textContent, "   /   ", label("strong", heading.textContent));
@@ -299,15 +297,39 @@ function render(reset = false) {
   original.href = source?.startsWith("https://chatgpt.com/") ? source :
     "https://chatgpt.com/c/" + encodeURIComponent(topic?.bookmark.conversationId);
   document.title = heading.textContent + " · StudySnap";
+  exportStatus.textContent = "";
+  if (reuse) {
+    current = { ...current, title: topic.bookmark.title };
+    return;
+  }
+  current = undefined;
+  messages.replaceChildren();
+  exportControls.hidden = true;
   if (!topic) {
-    current = undefined;
     summary.textContent = location.hash
       ? "This revision is unavailable. Choose another saved topic from the library."
       : "To add your first topic, open a bookmark’s ⋯ menu and choose Save for revision.";
     return;
   }
-  const { copy, bookmark } = topic;
-  current = { id, savedAt: copy.savedAt, title: bookmark.title, stale: bookmark.revision?.stale };
+  const { bookmark } = topic;
+  summary.textContent = "Loading revision…";
+  const key = "revision:" + bookmark.id;
+  let copy;
+  try {
+    copy = (await chrome.storage.local.get(key))[key];
+  } catch {
+    if (request === renderVersion) summary.textContent = "Couldn’t read this revision. Reload this tab to try again.";
+    return;
+  }
+  // A slow read must never replace a newer selection or become its export.
+  if (request !== renderVersion) return;
+  if (!copy || copy.conversationId !== bookmark.conversationId || !Array.isArray(copy.messages) ||
+      !copy.messages.length || !copy.messages.every(message => typeof message?.html === "string")) {
+    summary.textContent = "This revision is unavailable. Update the revision copy in the original chat.";
+    return;
+  }
+  current = { id, savedAt: bookmark.revision?.savedAt, title: bookmark.title, stale: bookmark.revision?.stale };
+  exportControls.hidden = false;
   const count = copy.messages.length;
   const details = [count + (count === 1 ? " message" : " messages")];
   if (copy.savedAt) details.push("Saved " + new Date(copy.savedAt).toLocaleDateString(undefined, {dateStyle: "medium"}));
@@ -444,22 +466,19 @@ exportButton.addEventListener("click", async () => {
 
 async function loadLibrary() {
   const request = ++generation;
-  let records;
+  let index;
   try {
-    records = await chrome.storage.local.get(null);
+    index = await readBookmarkIndex();
   } catch {
     if (request === generation) summary.textContent = "Couldn’t read local revisions. Reload this tab to try again.";
     return;
   }
   if (request !== generation) return;
   const groups = new Map();
-  for (const [key, bookmark] of Object.entries(records)) {
-    if (!key.startsWith("bookmark:") || !bookmark?.id || bookmark.deletedUntil) continue;
-    const copy = records["revision:" + bookmark.id];
-    if (!copy || copy.conversationId !== bookmark.conversationId || !Array.isArray(copy.messages) ||
-        !copy.messages.length || !copy.messages.every(message => typeof message?.html === "string")) continue;
+  for (const bookmark of index.bookmarks) {
+    if (bookmark.deletedUntil || !index.revisions.has(bookmark.id)) continue;
     if (!groups.has(bookmark.conversationId)) groups.set(bookmark.conversationId, []);
-    groups.get(bookmark.conversationId).push({ bookmark, copy });
+    groups.get(bookmark.conversationId).push(bookmark);
   }
   topics.clear();
   nav.replaceChildren();
@@ -467,19 +486,19 @@ async function loadLibrary() {
   empty.hidden = true;
   nav.append(empty);
   for (const group of groups.values()) {
-    group.sort((a, b) => (a.bookmark.start?.scrollFraction ?? 1) - (b.bookmark.start?.scrollFraction ?? 1));
+    group.sort((a, b) => (a.start?.scrollFraction ?? 1) - (b.start?.scrollFraction ?? 1));
     const folder = document.createElement("details");
-    const title = label("summary", group[0].bookmark.conversationTitle || "ChatGPT conversation");
+    const title = label("summary", group[0].conversationTitle || "ChatGPT conversation");
     title.append(label("span", group.length));
     folder.append(title);
     nav.append(folder);
     folder.addEventListener("toggle", () => {
       if (!search.value) folder.toggleAttribute("data-expanded", folder.open);
     });
-    for (const topic of group) {
-      const id = encodeURIComponent(topic.bookmark.id);
-      topics.set(id, topic);
-      const link = label("a", topic.bookmark.title);
+    for (const bookmark of group) {
+      const id = encodeURIComponent(bookmark.id);
+      const link = label("a", bookmark.title);
+      topics.set(id, { bookmark, link });
       link.href = "#" + id;
       link.onclick = () => {
         if (innerWidth <= 700) toggleSidebar(true);
@@ -494,6 +513,13 @@ async function loadLibrary() {
 
 window.addEventListener("hashchange", () => render(true));
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && Object.keys(changes).some(key => /^(bookmark|revision):/.test(key))) loadLibrary();
+  if (area !== "local" || !Object.keys(changes).some(key => /^(bookmark|revision):/.test(key))) return;
+  const selected = topics.get(location.hash.slice(1) || topics.keys().next().value);
+  if (selected && changes["revision:" + selected.bookmark.id]) {
+    renderVersion++;
+    current = undefined;
+    exportControls.hidden = true;
+  }
+  loadLibrary();
 });
 loadLibrary();

@@ -95,11 +95,10 @@ async function loadQuickBookmarks() {
   const version = ++quickLoad;
   const chatId = quickChatId;
   try {
-    const records = await chrome.storage.local.get(null);
+    const index = await readBookmarkIndex();
     if (version !== quickLoad || chatId !== getConversationId()) return;
-    const bookmarks = Object.entries(records)
-      .filter(([key, bookmark]) => key.startsWith("bookmark:") && bookmark.conversationId === chatId && !bookmark.deletedUntil)
-      .map(([, bookmark]) => bookmark)
+    const bookmarks = index.bookmarks
+      .filter(bookmark => bookmark.conversationId === chatId && !bookmark.deletedUntil)
       .sort((a, b) => b.createdAt - a.createdAt);
 
     const rows = bookmarks.map((bookmark) => {
