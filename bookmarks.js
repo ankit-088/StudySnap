@@ -1,4 +1,5 @@
 import { icon, promptUser } from "./ui.js";
+import { stillActive } from "./panel-chat.js";
 const bookmarkList = document.querySelector("#bookmark-list");
 const bookmarkStatus = document.querySelector("#bookmarks-status");
 const bookmarkCount = document.querySelector("#bookmark-count");
@@ -135,6 +136,7 @@ async function saveForRevision(bookmark) {
   const chat = bookmarkChat;
   const { tabId, conversationId } = chat;
   if (conversationId !== bookmark.conversationId || revisionFeedback.get(bookmark.id)?.pending) return;
+  if (!await stillActive(chat) || bookmarkChat !== chat) return;
 
   const setFeedback = (state) => {
     revisionFeedback.set(bookmark.id, state);
@@ -185,6 +187,7 @@ function makeDeletionButton(bookmark, action) {
   button.addEventListener("click", async () => {
     const chat = bookmarkChat;
     try {
+      if (!await stillActive(chat) || bookmarkChat !== chat) return;
       const result = await updateBookmark(action, bookmark.id);
       if (result.error) throw new Error("Bookmark update failed");
       if (isUndo && !result.changed && bookmarkChat === chat) {
@@ -258,6 +261,7 @@ function showRenameForm(row, bookmark, focus = false) {
     draft.saving = true;
     input.disabled = save.disabled = cancel.disabled = true;
     try {
+      if (!await stillActive(bookmarkChat) || renameDraft !== draft) return;
       const result = await updateBookmark("rename", bookmark.id, { title });
       if (result.error || !result.changed) throw new Error("Bookmark rename failed");
       if (renameDraft === draft) {
@@ -492,7 +496,9 @@ async function waitForConversation(tabId, bookmark, jump) {
 }
 
 async function navigateToBookmark(bookmark, endpoint) {
-  const { tabId, conversationId } = bookmarkChat;
+  const chat = bookmarkChat;
+  const { tabId, conversationId } = chat;
+  if (!await stillActive(chat) || bookmarkChat !== chat) return;
   if (activeJump || bookmark.conversationId !== conversationId) return;
   activeRevision?.cancel?.();
 

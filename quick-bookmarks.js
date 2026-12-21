@@ -36,6 +36,9 @@ function makeQuickBookmarks() {
   root.append(trigger, menu);
 
   trigger.addEventListener("click", () => {
+    // The URL may have changed before the debounced DOM observer runs.
+    syncQuickBookmarks();
+    if (!quickChatId) return;
     if (!menu.hidden) closeQuickBookmarks();
     else {
       menu.hidden = false;

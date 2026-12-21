@@ -1,4 +1,5 @@
 import { promptUser } from "./ui.js";
+import { conversationFor, currentTab, stillActive } from "./panel-chat.js";
 import { markVisible, showBookmarksForChat } from "./bookmarks.js";
 
 const status = document.querySelector("#detection-status");
@@ -32,13 +33,18 @@ let activeTopic;
 let activeChat;
 let saving = false;
 let editId;
-let draftName = "";
+const drafts = new Map();
+
+chrome.tabs.onRemoved.addListener(tabId => {
+  for (const key of drafts.keys()) {
+    if (key.startsWith(tabId + ":")) drafts.delete(key);
+  }
+});
 
 function syncEditor(edit) {
   if (editId === edit?.id) return;
-  if (!editId) draftName = bookmarkName.value;
   editId = edit?.id;
-  bookmarkName.value = edit ? edit.title : draftName;
+  bookmarkName.value = edit ? edit.title : drafts.get(activeChat?.key) ?? "";
   bookmarkName.readOnly = Boolean(edit);
   topicHeading.textContent = edit ? "Edit markers" : "New bookmark";
   backToBookmarks.textContent = edit ? "← Cancel editing" : "← Bookmarks";
@@ -74,10 +80,10 @@ function showEditor(open, focus) {
 function showChat(tab, conversationId) {
   const tabId = conversationId ? tab?.id : undefined;
   if (tabId !== activeChat?.tabId || conversationId !== activeChat?.conversationId) {
-    activeChat = conversationId ? { tabId, conversationId } : undefined;
+    activeChat = conversationId ? { tabId, conversationId, key: tabId + ":" + conversationId } : undefined;
     syncEditor();
     document.querySelector("#prompt").close();
-    bookmarkName.value = "";
+    bookmarkName.value = drafts.get(activeChat?.key) ?? "";
     showFeedback(saveFeedback);
     showFeedback(libraryFeedback);
     showTopic(tabId);
@@ -144,12 +150,13 @@ async function changeEdit(request) {
   const chat = activeChat;
   if (!chat || saving) return;
   try {
+    if (!await stillActive(chat) || chat !== activeChat) return;
     const state = await chrome.tabs.sendMessage(chat.tabId, request);
     if (chat !== activeChat) return;
     if (!state || state.edit?.id !== request.bookmark?.id) throw new Error();
     showTopic(chat.tabId, state);
   } catch {
-    showFeedback(topicSection.hidden ? libraryFeedback : saveFeedback, "Refresh your ChatGPT tab and try again.");
+    if (chat === activeChat) showFeedback(topicSection.hidden ? libraryFeedback : saveFeedback, "Refresh your ChatGPT tab and try again.");
   }
 }
 document.addEventListener("edit-markers", event => changeEdit({ type: "studysnap:edit", bookmark: event.detail }));
@@ -159,6 +166,10 @@ backToBookmarks.addEventListener("click", () => {
 });
 
 bookmarkName.addEventListener("input", () => {
+  if (activeChat && !editId) {
+    if (bookmarkName.value) drafts.set(activeChat.key, bookmarkName.value);
+    else drafts.delete(activeChat.key);
+  }
   showFeedback(saveFeedback);
   syncSaveButton();
 });
@@ -166,7 +177,7 @@ bookmarkName.addEventListener("input", () => {
 bookmarkForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = bookmarkName.value.trim();
-  if (saving) return;
+  if (saving || topicSection.hidden) return;
   if (!name || !activeTopic?.complete) {
     const missing = [];
     if (!name) missing.push("Enter a topic name.");
@@ -188,14 +199,19 @@ bookmarkForm.addEventListener("submit", async (event) => {
   showFeedback(saveFeedback);
   setText(saveButton, "Saving…");
   try {
+    if (!await stillActive(chat) || chat !== activeChat) return;
+    const editing = editId;
     const result = await chrome.tabs.sendMessage(tabId, { type: "studysnap:save-bookmark", conversationId, name, editId });
+    if (!editing && result?.title) {
+      drafts.delete(chat.key);
+      if (activeChat?.key === chat.key && !editId) bookmarkName.value = "";
+    }
     if (activeChat !== chat) return;
     if (result.error) {
       showFeedback(saveFeedback, result.error);
       return;
     }
     if (editId) syncEditor();
-    else bookmarkName.value = "";
     document.querySelector("#filter").value = "";
     document.querySelector("#filter").dispatchEvent(new Event("input"));
     activeTopic = { tabId, conversationId, complete: false, hasEndpoint: false };
@@ -206,7 +222,6 @@ bookmarkForm.addEventListener("submit", async (event) => {
   } finally {
     saving = false;
     bookmarkName.disabled = false;
-    setText(saveButton, "Save bookmark");
     syncSaveButton();
   }
 });
@@ -215,7 +230,9 @@ for (const button of [clearStart, clearEnd, clearBoth]) {
   button.addEventListener("click", async () => {
     if (!activeTopic) return;
     const { tabId, conversationId } = activeTopic;
+    const chat = activeChat;
     try {
+      if (!await stillActive(chat) || chat !== activeChat) return;
       await chrome.tabs.sendMessage(tabId, {
         type: "studysnap:clear-topic",
         conversationId,
@@ -227,11 +244,19 @@ for (const button of [clearStart, clearEnd, clearBoth]) {
   });
 }
 
+let refreshVersion = 0;
+let refreshTimer;
+let panelWindow;
+
 async function refreshPanel() {
+  const version = ++refreshVersion;
+  clearTimeout(refreshTimer);
   let tab;
 
   try {
-    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    tab = await currentTab();
+    if (version !== refreshVersion) return;
+    panelWindow = tab?.windowId;
     if (!tab?.url?.startsWith("https://chatgpt.com/")) {
       showChat();
       showStatus("Open a ChatGPT conversation in this window.");
@@ -239,9 +264,10 @@ async function refreshPanel() {
       return;
     }
 
-    const conversationId = new URL(tab.url).pathname.match(/\/c\/([^/]+)\/?$/)?.[1];
+    const conversationId = conversationFor(tab);
     showChat(tab, conversationId);
     const state = await chrome.tabs.sendMessage(tab.id, { type: "studysnap:topic-state" });
+    if (version !== refreshVersion || state.conversationId !== conversationId) return;
     const { counts } = state;
     const message = counts.user + counts.assistant > 0
       ? "Messages currently loaded in this tab"
@@ -250,14 +276,24 @@ async function refreshPanel() {
     showTopic(tab.id, state);
     markVisible(state.visibleKeys);
   } catch {
+    if (version !== refreshVersion) return;
     showTopic();
     showStatus(tab?.status === "loading"
       ? "Waiting for ChatGPT to load…"
       : "Refresh the ChatGPT tab to connect StudySnap.");
   } finally {
-    // Poll only while the panel is open, including during in-page chat navigation.
-    setTimeout(refreshPanel, 1000);
+    // Keep one fallback poll for marker and viewport changes.
+    if (version === refreshVersion) refreshTimer = setTimeout(refreshPanel, 1000);
   }
 }
 
+chrome.tabs.onActivated.addListener(({ windowId, tabId }) => {
+  if (panelWindow !== undefined && windowId !== panelWindow) return;
+  if (activeChat && activeChat.tabId !== tabId) showChat();
+  refreshPanel();
+});
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (!tab.active || (panelWindow !== undefined && tab.windowId !== panelWindow)) return;
+  if (change.url || change.title || change.status === "complete") refreshPanel();
+});
 refreshPanel();
