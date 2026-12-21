@@ -623,9 +623,38 @@ chrome.runtime.onConnect.addListener((port) => {
 
   let disconnected = false;
   let started = false;
-  port.onDisconnect.addListener(() => { disconnected = true; });
+  let stream;
+  let expectedAck;
+  function release() {
+    stream = undefined;
+    capturingRevision = false;
+  }
+  port.onDisconnect.addListener(() => {
+    disconnected = true;
+    if (stream) release();
+  });
   const send = (message) => { if (!disconnected) port.postMessage(message); };
+  function sendNext() {
+    const { value, done } = stream.next();
+    if (done) {
+      release();
+      send({ complete: value });
+    } else {
+      expectedAck = value.offset + value.chunk.length;
+      send(value);
+    }
+  }
   port.onMessage.addListener(async (request) => {
+    if (stream) {
+      try {
+        if (request.ack !== expectedAck) throw new Error("Invalid acknowledgement");
+        sendNext();
+      } catch {
+        release();
+        send({ error: "Revision transfer interrupted. Try again." });
+      }
+      return;
+    }
     if (started) return;
     started = true;
     if (capturingRevision) {
@@ -636,18 +665,23 @@ chrome.runtime.onConnect.addListener((port) => {
     try {
       const result = await captureRevision(request, () => disconnected, value =>
         send(typeof value === "number" ? { count: value } : { imageProgress: value }));
+      if (disconnected) return;
       if (result.snapshot) {
         const report = imageReport(result.snapshot);
         result.snapshot.imageReport = report;
         result.snapshot.imageCount = report.verified;
         result.snapshot.missingImages = report.failures.length;
         send({ imageProgress: { stage: "report", detected: report.detected, verified: report.verified } });
+        stream = RevisionTransfer.chunks(result.snapshot);
+        sendNext();
+      } else {
+        send(result);
       }
-      send(result);
     } catch {
+      release();
       send({ error: "Couldn’t capture this topic. Try again." });
     } finally {
-      capturingRevision = false;
+      if (!stream) release();
     }
   });
 });

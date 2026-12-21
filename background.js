@@ -1,3 +1,5 @@
+importScripts("revision-transfer.js");
+
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((error) => {
   console.error("StudySnap could not set up its toolbar action.", error);
 });
@@ -122,11 +124,69 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "edit-markers") {
     if (sender.origin !== "https://chatgpt.com" || sender.frameId !== 0) return;
   } else if (sender.url !== chrome.runtime.getURL("sidepanel.html")) return;
-  if (typeof request.id !== "string" || !["delete", "undo", "expire", "rename", "edit-markers", "save-revision"].includes(request.action)) return;
+  if (typeof request.id !== "string" || !["delete", "undo", "expire", "rename", "edit-markers"].includes(request.action)) return;
 
   queueBookmarkUpdate(request).then(
     (changed) => sendResponse({ changed }),
     (error) => sendResponse({ error: true, storageFull: /quota/i.test(error.message) }),
   );
   return true;
+});
+
+// The panel controls the save, but only the worker receives the image payload.
+// Disconnecting before commit discards the in-memory transfer without a write.
+chrome.runtime.onConnect.addListener(panel => {
+  if (panel.name !== "studysnap:save-revision" ||
+      panel.sender.url !== chrome.runtime.getURL("sidepanel.html")) return;
+  let source;
+  let pending;
+  let closed = false;
+  const transfer = RevisionTransfer.receiver();
+  const interrupted = "Revision transfer interrupted. Refresh the chat and try again.";
+  function close() {
+    closed = true;
+    source?.disconnect();
+    pending = undefined;
+  }
+  function finish(result) {
+    if (closed) return;
+    close();
+    panel.postMessage(result);
+  }
+  panel.onDisconnect.addListener(close);
+  panel.onMessage.addListener(request => {
+    if (closed) return;
+    if (pending && request.commit) {
+      const update = pending;
+      pending = undefined;
+      queueBookmarkUpdate(update).then(
+        changed => finish({ changed }),
+        error => finish({ storageFull: /quota/i.test(error.message) })
+      );
+      return;
+    }
+    if (source) return;
+    const { tabId, id, version, conversationId, start, end } = request;
+    source = chrome.tabs.connect(tabId, { name: "studysnap:revision-capture", frameId: 0 });
+    source.onDisconnect.addListener(() => {
+      if (!closed) finish({ error: interrupted });
+    });
+    source.onMessage.addListener(frame => {
+      if (closed || pending) return;
+      try {
+        if (frame.error) finish({ error: frame.error });
+        else if (frame.imageProgress || Number.isInteger(frame.count)) panel.postMessage(frame);
+        else if (frame.chunk !== undefined) source.postMessage({ ack: transfer.append(frame) });
+        else {
+          const snapshot = transfer.finish(frame.complete);
+          source.disconnect();
+          pending = { action: "save-revision", id, version, snapshot };
+          panel.postMessage({ ready: true, imageCount: snapshot.imageCount, missingImages: snapshot.missingImages });
+        }
+      } catch {
+        finish({ error: interrupted });
+      }
+    });
+    source.postMessage({ conversationId, start, end });
+  });
 });

@@ -25,6 +25,8 @@ Bookmarks point to the original chat. Revision copies live in Chrome’s local e
 
 StudySnap uses Chrome’s side panel, local storage and unlimited storage permissions. It runs on `chatgpt.com` and can retrieve image previews from `images.openai.com`. Available disk space still limits storage.
 
+Image-heavy revisions transfer to the extension worker in acknowledged chunks. StudySnap checks the order, length and message count before saving the bookmark and revision together. A cancelled or interrupted transfer leaves the previous copy intact. The full revision still needs to fit in available memory.
+
 ## Known limitations
 
 Long chats may need another capture attempt while older messages load. Expired or inaccessible images can be unavailable. General file attachments are outside the current export scope. A saved copy reflects the conversation at capture time. Use **Update revision copy** to refresh it.

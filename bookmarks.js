@@ -84,9 +84,9 @@ function showRevisionFeedback(row, bookmark) {
   button.disabled = Boolean(feedback?.pending);
 }
 
-function readRevisionFromTab(tabId, bookmark, pending, redraw) {
+function transferRevision(tabId, bookmark, pending, redraw) {
   return new Promise((resolve, reject) => {
-    const port = chrome.tabs.connect(tabId, { name: "studysnap:revision-capture", frameId: 0 });
+    const port = chrome.runtime.connect({ name: "studysnap:save-revision" });
     let finished = false;
     const finish = (result) => {
       finished = true;
@@ -114,9 +114,20 @@ function readRevisionFromTab(tabId, bookmark, pending, redraw) {
           message.count ? `Reading topic… ${message.count} ${message.count === 1 ? "message" : "messages"} collected` :
           "Finding the start marker…";
         redraw();
+      } else if (message.ready) {
+        const { imageCount, missingImages } = message;
+        if ((!bookmark.revision?.stale || missingImages) && imageCount < bookmark.revision?.imageCount) {
+          finish({ error: `Verified ${imageCount} of ${imageCount + missingImages} detected images, fewer than before. Refresh the chat and retry.` });
+          return;
+        }
+        pending.cancel = undefined;
+        pending.text = "Saving revision and image report locally…";
+        redraw();
+        port.postMessage({ commit: true });
       } else finish(message);
     });
-    port.postMessage({ conversationId: bookmark.conversationId, start: bookmark.start, end: bookmark.end });
+    port.postMessage({ tabId, id: bookmark.id, version: bookmark.markerVersion,
+      conversationId: bookmark.conversationId, start: bookmark.start, end: bookmark.end });
   });
 }
 
@@ -138,25 +149,15 @@ async function saveForRevision(bookmark) {
   const isCurrent = () => bookmarkChat === chat && revisionFeedback.get(bookmark.id) === pending;
   setFeedback(pending);
   try {
-    const capture = await readRevisionFromTab(tabId, bookmark, pending, () => {
+    const result = await transferRevision(tabId, bookmark, pending, () => {
       if (isCurrent()) showRevisionFeedback(rows.get(bookmark.id), bookmark);
     });
     if (!isCurrent()) return;
-    if (capture?.error) {
-      setFeedback({ error: true, text: capture.error });
+    if (result?.error) {
+      setFeedback({ error: true, text: result.error });
       return;
     }
-    if (!capture?.snapshot) throw new Error("Could not capture the revision");
-    if ((!bookmark.revision?.stale || capture.snapshot.missingImages) && capture.snapshot.imageCount < bookmark.revision?.imageCount) {
-      const { imageCount, missingImages } = capture.snapshot;
-      setFeedback({ error: true, text: `Verified ${imageCount} of ${imageCount + missingImages} detected images, fewer than before. Refresh the chat and retry.` });
-      return;
-    }
-    pending.text = "Saving revision and image report locally…";
-    showRevisionFeedback(rows.get(bookmark.id), bookmark);
-    const result = await updateBookmark("save-revision", bookmark.id, { snapshot: capture.snapshot, version: bookmark.markerVersion });
-    if (!isCurrent()) return;
-    if (result?.error || !result?.changed) {
+    if (!result?.changed) {
       const text = result?.storageFull
         ? "Chrome’s local storage is full. Free space or save a smaller topic."
         : "Couldn’t save this revision copy locally. Try again.";
