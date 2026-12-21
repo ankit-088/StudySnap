@@ -188,14 +188,22 @@ function captureMessageMarkup(element, totals, images = []) {
       copy(node.querySelector("img"), parent);
       return;
     }
-    if (tag === "SPAN" && node.classList.contains("katex")) {
-      const math = node.querySelector("math");
+    if (tag === "MATH" || node.classList.contains("katex")) {
+      const math = tag === "MATH" ? node : node.querySelector("math");
       if (math) {
+        const tex = math.querySelector('annotation[encoding="application/x-tex" i]')?.textContent;
+        const display = math.getAttribute("display") === "block" || node.closest(".katex-display");
         const formula = math.cloneNode(true);
         for (const child of formula.querySelectorAll("annotation, annotation-xml, script, style")) child.remove();
         for (const child of [formula, ...formula.querySelectorAll("*")]) {
+          // A binomial uses a stacked fraction with no dividing line.
+          const noBar = child.localName === "mfrac" && /^0(px|em|pt)?$/.test(child.getAttribute("linethickness"));
           for (const name of child.getAttributeNames()) child.removeAttribute(name);
+          if (noBar) child.setAttribute("linethickness", "0px");
         }
+        // Keep inert MathML for older readers and unsupported TeX commands.
+        formula.setAttribute("display", display ? "block" : "inline");
+        if (tex?.trim()) formula.setAttribute("data-tex", tex);
         parent.append(formula);
         return;
       }
@@ -238,7 +246,7 @@ function captureMessageMarkup(element, totals, images = []) {
   }
 
   for (const child of element.childNodes) copy(child, output);
-  if (output.textContent.trim()) return output.innerHTML;
+  if (output.textContent.trim() || output.querySelector("math[data-tex]")) return output.innerHTML;
 
   // Attachments can be wrapped in a button that the formatting pass excludes.
   const media = element.querySelector("img, video, audio, canvas, picture");
@@ -415,7 +423,7 @@ async function collectRevision({ conversationId, start, end }, cancelled, progre
   const scroller = getConversationScroller();
   const totals = { codeBlocks: 0, omittedMedia: 0, imageCount: 0, missingImages: 0 };
   let { messages, first, last } = readRevisionWindow(scroller, start, end);
-  const complete = (saved) => ({ snapshot: { conversationId, captureVersion: 4, messages: saved, ...totals } });
+  const complete = (saved) => ({ snapshot: { conversationId, captureVersion: 5, messages: saved, ...totals } });
   const reversed = { error: "The saved start comes after the end in this chat." };
   if (first === -1 && last === -1) {
     return { error: "Couldn’t find either marker in the loaded messages.", retryFromStart: true };

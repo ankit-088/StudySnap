@@ -48,6 +48,7 @@ const mathTags = new Set("math semantics mrow mi mn mo mtext mspace mfrac msqrt 
 function messageBody(html, images = []) {
   const template = document.createElement("template");
   template.innerHTML = html;
+  const formulas = [];
   for (const node of template.content.querySelectorAll("*")) {
     const math = node.namespaceURI === "http://www.w3.org/1998/Math/MathML" && mathTags.has(node.localName);
     if (!math && (node.namespaceURI !== "http://www.w3.org/1999/xhtml" || !formatting.has(node.tagName))) {
@@ -83,8 +84,17 @@ function messageBody(html, images = []) {
       }
       continue;
     }
+    if (math && node.localName === "math") {
+      // Older copies omitted display mode. Only infer it for standalone formulas.
+      const parent = node.parentNode;
+      const alone = (parent === template.content || parent.nodeName === "DIV") &&
+        [...parent.childNodes].every(child => child === node || !child.textContent.trim());
+      const display = node.getAttribute("display");
+      formulas.push({ node, tex: node.getAttribute("data-tex"), block: display === "block" || (!display && alone) });
+    }
     const columns = node.tagName === "DIV" && node.dataset.revisionColumns;
     for (const name of node.getAttributeNames()) {
+      if (math && node.localName === "mfrac" && name === "linethickness" && node.getAttribute(name) === "0px") continue;
       if (node.tagName === "PRE" && name === "data-language" && StudySnapCode.label(node.dataset.language)) continue;
       if (node.tagName === "CODE" && name === "class" && /^language-[a-z0-9_+#.-]{1,48}$/i.test(node.className)) continue;
       if (node.tagName === "OL" && name === "start" && /^-?\d+$/.test(node.getAttribute(name))) continue;
@@ -94,7 +104,27 @@ function messageBody(html, images = []) {
   }
   for (const pre of template.content.querySelectorAll("pre")) formatCode(pre);
   arrangeImages(template.content);
+  for (const formula of formulas) renderFormula(formula);
   return template.content;
+}
+
+function renderFormula({ node, tex, block }) {
+  const wrapper = document.createElement("span");
+  wrapper.className = block ? "math-block" : "math-inline";
+  node.replaceWith(wrapper);
+  if (tex && tex.length <= 20000) {
+    try {
+      katex.render(tex, wrapper, {
+        displayMode: block, trust: false, throwOnError: true,
+        maxExpand: 1000, maxSize: 100, strict: "ignore",
+      });
+      return;
+    } catch {
+      // One malformed expression must not prevent the rest of the topic opening.
+    }
+  }
+  node.setAttribute("display", block ? "block" : "inline");
+  wrapper.replaceChildren(node);
 }
 
 const preview = document.querySelector("#preview");
@@ -324,15 +354,16 @@ function buildExport() {
   const viewport = document.querySelector('meta[name="viewport"]').cloneNode(true);
   const policy = page.createElement("meta");
   policy.httpEquiv = "Content-Security-Policy";
-  policy.content = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'";
+  policy.content = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'";
   page.head.prepend(charset, viewport, policy);
   page.documentElement.lang = "en";
   const style = page.createElement("style");
-  style.textContent = [...document.querySelectorAll('link[rel="stylesheet"]')].flatMap(link =>
-    [...link.sheet.cssRules].map(rule => rule.cssText)).join("\n");
-  page.head.append(style);
+  const hasKaTeX = Boolean(reader.querySelector(".katex"));
+  style.textContent = [...document.querySelectorAll('link[rel="stylesheet"]')]
+    .filter(link => link.id !== "math-css" || hasKaTeX)
+    .flatMap(link => [...link.sheet.cssRules].map(rule => rule.cssText)).join("\n");
 
-  const content = reader.cloneNode(true);
+  const content = page.importNode(reader, true);
   content.querySelector("#summary").removeAttribute("role");
   for (const button of content.querySelectorAll("button")) {
     if (button.classList.contains("photo")) {
@@ -346,7 +377,11 @@ function buildExport() {
   }
   page.body.className = "exported";
   page.body.append(content);
-  return new Blob(["<!doctype html>\n", page.documentElement.outerHTML], { type: "text/html;charset=utf-8" });
+  // Attach the inline stylesheet only to the detached export, never a live document.
+  const root = page.documentElement;
+  root.remove();
+  root.querySelector("head").append(style);
+  return new Blob(["<!doctype html>\n", root.outerHTML], { type: "text/html;charset=utf-8" });
 }
 
 async function writeExport(root, folderName, title, file) {

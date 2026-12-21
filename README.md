@@ -35,4 +35,8 @@ Message detection and navigation live in `content.js` and `navigation.js`. The s
 
 StudySnap preserves language labels when saving a revision. The viewer bundles 192 highlight.js grammars for offline use and tries common languages for unlabeled snippets. Ambiguous snippets may show “Code”. Unknown labels and blocks of 50,000 characters or more retain their text without highlighting. Use **Update revision copy** in the original chat to recapture missing labels, then export again to refresh standalone files.
 
+For math, StudySnap saves the TeX annotation and display mode when available. The viewer uses local [KaTeX 0.19.1](vendor/katex/LICENSE) with its WOFF2 fonts embedded in the stylesheet. Standalone exports include the rendered equations and fonts without loading scripts. Older copies and unsupported expressions use MathML. To restore formatting missing from an older copy, use **Update revision copy** in the original chat and export again.
+
+Run the optional browser regression with `node --test tests/math-browser.cjs` after installing `playwright-core` and its Chromium build in your development environment. It uses an isolated profile and synthetic messages.
+
 For a quick smoke test, bookmark a range with code and images, jump to both markers, save it for revision, then open the exported HTML offline and compare it with the original.
