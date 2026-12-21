@@ -33,4 +33,6 @@ Long chats may need another capture attempt while older messages load. Expired o
 
 Message detection and navigation live in `content.js` and `navigation.js`. The side panel manages bookmarks. `revision-capture.js` captures topics, and `revision.js` renders and exports them. Syntax highlighting uses the bundled [highlight.js library](vendor/highlight/LICENSE).
 
+StudySnap preserves language labels when saving a revision. The viewer bundles 192 highlight.js grammars for offline use and tries common languages for unlabeled snippets. Ambiguous snippets may show “Code”. Unknown labels and blocks of 50,000 characters or more retain their text without highlighting. Use **Update revision copy** in the original chat to recapture missing labels, then export again to refresh standalone files.
+
 For a quick smoke test, bookmark a range with code and images, jump to both markers, save it for revision, then open the exported HTML offline and compare it with the original.

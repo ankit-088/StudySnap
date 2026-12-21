@@ -85,7 +85,8 @@ function messageBody(html, images = []) {
     }
     const columns = node.tagName === "DIV" && node.dataset.revisionColumns;
     for (const name of node.getAttributeNames()) {
-      if (node.tagName === "CODE" && name === "class" && /^language-[a-z0-9_+-]{1,32}$/i.test(node.className)) continue;
+      if (node.tagName === "PRE" && name === "data-language" && StudySnapCode.label(node.dataset.language)) continue;
+      if (node.tagName === "CODE" && name === "class" && /^language-[a-z0-9_+#.-]{1,48}$/i.test(node.className)) continue;
       if (node.tagName === "OL" && name === "start" && /^-?\d+$/.test(node.getAttribute(name))) continue;
       node.removeAttribute(name);
     }
@@ -165,26 +166,19 @@ function arrangeImages(root) {
 function formatCode(pre) {
   const code = pre.querySelector("code") || pre;
   const source = code.textContent;
-  const language = code.className.replace(/^language-/, "").toLowerCase();
+  const language = StudySnapCode.detect(pre, code === pre ? null : code);
+  const result = StudySnapCode.highlight(source, language, hljs);
   const block = document.createElement("figure");
   const bar = document.createElement("figcaption");
   const copy = label("button", "Copy code");
-  const title = label("span", language || "Code");
+  const title = label("span", result.title);
   bar.append(title, copy);
   pre.replaceWith(block);
   block.append(bar, pre);
   const output = document.createElement("code");
-  output.textContent = source;
+  if (result.html) output.innerHTML = result.html;
+  else output.textContent = source;
   pre.replaceChildren(output);
-  if (source.length < 50000) {
-    const result = hljs.getLanguage(language)
-      ? hljs.highlight(source, { language })
-      : hljs.highlightAuto(source, ["java", "python", "javascript", "cpp", "c", "sql", "bash", "json", "xml"]);
-    if (language || result.relevance >= 3) {
-      output.innerHTML = result.value;
-      title.textContent = hljs.getLanguage(language || result.language)?.name || language || "Code";
-    }
-  }
   copy.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(source);

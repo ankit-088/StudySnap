@@ -155,6 +155,19 @@ function captureMessageMarkup(element, totals, images = []) {
       return;
     }
     const tag = node.tagName.toUpperCase();
+    // Some layouts put the code toolbar outside the PRE. Its label is
+    // captured on the block itself and should not appear as a paragraph.
+    if (node.matches('figcaption, [role="toolbar"], div:has(button)') &&
+        !node.querySelector("pre, code, img, canvas") && node.nextElementSibling) {
+      const next = node.nextElementSibling;
+      const pre = next.matches("pre") ? next : next.querySelector("pre");
+      if (pre) {
+        const language = StudySnapCode.detect(pre, pre.querySelector("code"));
+        const header = node.cloneNode(true);
+        for (const control of header.querySelectorAll(excludedRevisionContent + ", svg")) control.remove();
+        if (language && StudySnapCode.label(header.textContent) === language) return;
+      }
+    }
     if (["IMG", "SVG", "CANVAS"].includes(tag)) {
       if (node.closest('[hidden], [aria-hidden="true"], [inert], .studysnap-message-controls')) return;
       const rect = node.getBoundingClientRect();
@@ -194,15 +207,23 @@ function captureMessageMarkup(element, totals, images = []) {
     }
 
     const saved = revisionTags.has(tag) ? document.createElement(tag === "A" ? "span" : tag.toLowerCase()) : parent;
-    if (tag === "CODE") {
-      const pre = node.closest("pre");
-      const language = [...node.classList, ...(pre?.classList ?? [])].find((name) => /^language-[a-z0-9_+-]{1,32}$/i.test(name));
-      const hint = node.dataset.language || pre?.dataset.language;
-      if (language) saved.className = language;
-      else if (hint && /^[a-z0-9_+-]{1,32}$/i.test(hint)) saved.className = "language-" + hint;
+    if (tag === "PRE") {
+      totals.codeBlocks += 1;
+      const code = node.querySelector("code");
+      const language = StudySnapCode.detect(node, code);
+      if (language) saved.dataset.language = language;
+      if (code) {
+        const source = document.createElement("code");
+        const clean = code.cloneNode(true);
+        for (const control of clean.querySelectorAll(excludedRevisionContent)) control.remove();
+        for (const br of clean.querySelectorAll("br")) br.replaceWith("\n");
+        source.textContent = clean.textContent;
+        saved.append(source);
+        parent.append(saved);
+        return;
+      }
     }
     if (tag === "OL" && /^-?\d+$/.test(node.getAttribute("start") ?? "")) saved.setAttribute("start", node.getAttribute("start"));
-    if (tag === "PRE") totals.codeBlocks += 1;
     if (tag === "DIV" && node.childElementCount > 1 && node.querySelector("img,canvas") &&
         ![...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())) {
       const cells = [...node.children].filter(child => child.clientWidth);

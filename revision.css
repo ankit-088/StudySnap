@@ -152,6 +152,9 @@ pre code { padding: 0; font-size: inherit; background: transparent; }
 .hljs-title, .hljs-name, .hljs-function .hljs-title { color: #c7afff; }
 .hljs-type, .hljs-built_in, .hljs-variable, .hljs-meta { color: #8bdafa; }
 .hljs-comment, .hljs-quote { color: #abb3c3; font-style: italic; }
+.hljs-property, .hljs-attribute, .hljs-symbol, .hljs-selector-class { color: #ffcb89; }
+.hljs-section, .hljs-selector-id, .hljs-link { color: #c7afff; }
+.hljs-deletion, .hljs-doctag { color: #ff98be; }
 table { display: block; overflow: auto; border-collapse: collapse; font-size: .95em; }
 td, th { border-bottom: 1px solid var(--line); padding: 10px 14px; text-align: left; min-width: 7em; }
 th { font-weight: 650; }
