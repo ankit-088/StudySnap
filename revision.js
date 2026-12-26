@@ -94,6 +94,9 @@ function messageBody(html, images = []) {
       formulas.push({ node, tex: node.getAttribute("data-tex"), block: display === "block" || (!display && alone) });
     }
     const columns = node.tagName === "DIV" && node.dataset.revisionColumns;
+    const grid = node.tagName === "DIV" && node.dataset.revisionGrid;
+    const card = node.tagName === "DIV" && node.dataset.revisionCard === "1";
+    const bar = node.tagName === "SPAN" ? node.dataset.revisionBar : undefined;
     for (const name of node.getAttributeNames()) {
       if (math && node.localName === "mfrac" && name === "linethickness" && node.getAttribute(name) === "0px") continue;
       if (node.tagName === "PRE" && name === "data-language" && StudySnapCode.label(node.dataset.language)) continue;
@@ -102,11 +105,101 @@ function messageBody(html, images = []) {
       node.removeAttribute(name);
     }
     if (/^[1-6]$/.test(columns)) node.dataset.columns = columns;
+    if (/^[2-6]$/.test(grid)) setMetricGrid(node, grid);
+    if (card) node.classList.add("visual-card");
+    if (/^\d{1,3}(\.\d{1,2})?$/.test(bar) && Number(bar) <= 100) {
+      const track = scoreBar(Number(bar));
+      if (node.textContent) track.setAttribute("aria-label", node.textContent);
+      node.replaceWith(track);
+    }
   }
+  if (html.includes("%")) arrangeMetrics(template.content);
   for (const pre of template.content.querySelectorAll("pre")) formatCode(pre);
   arrangeImages(template.content);
   for (const formula of formulas) renderFormula(formula);
   return template.content;
+}
+
+function scoreBar(percent) {
+  const track = document.createElement("span");
+  track.className = "score-bar";
+  track.setAttribute("role", "meter");
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  track.setAttribute("aria-valuenow", percent);
+  const fill = document.createElement("span");
+  fill.style.width = percent + "%";
+  track.append(fill);
+  return track;
+}
+
+function setMetricGrid(node, columns) {
+  node.classList.add("metric-grid");
+  node.style.setProperty("--cells", columns);
+}
+
+// CSS-only bars lose their paint during capture. Rebuild from the visible
+// percentage only when the layout indicates a score row, including old copies.
+function arrangeMetrics(root) {
+  const percentage = /^(\d{1,3}(?:\.\d+)?)\s*%$/;
+  // Some widgets use one grid for all labels, tracks and values.
+  for (const grid of root.querySelectorAll("div")) {
+    if (grid.children.length < 4 || grid.children.length > 300 ||
+        !percentage.test(grid.lastElementChild.textContent.trim()) ||
+        grid.querySelector("img, pre, code, math, table, ul, ol") ||
+        [...grid.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim())) continue;
+    const cells = [...grid.children];
+    const stride = cells[1].textContent.trim() ? 2 : 3;
+    if (cells.length % stride || !cells.every((cell, i) => {
+      const text = cell.textContent.trim();
+      if (i % stride === 0) return text && text.length <= 90 && !percentage.test(text);
+      if (i % stride === stride - 1) return percentage.test(text) && parseFloat(text) <= 100;
+      return !text;
+    })) continue;
+    grid.classList.remove("metric-grid");
+    for (let i = 0; i < cells.length; i += stride) {
+      const row = document.createElement("div");
+      row.append(...cells.slice(i, i + stride));
+      grid.append(row);
+    }
+  }
+  const groups = new Map();
+  for (const row of root.querySelectorAll("div")) {
+    if (row.children.length < 2 || row.children.length > 3 ||
+        row.querySelector("img, pre, code, math, table, ul, ol")) continue;
+    const [name, middle, last] = row.children;
+    const value = last || middle;
+    const match = percentage.exec(value.textContent.trim());
+    if (!match || Number(match[1]) > 100 || !name.textContent.trim() || percentage.test(name.textContent.trim()) ||
+        name.textContent.length > 90 || (last && middle.textContent.trim()) ||
+        [...row.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim())) continue;
+    if (name.querySelector(".score-bar") || value.querySelector(".score-bar") ||
+        name.matches(".score-bar") || value.matches(".score-bar")) continue;
+    const parent = row.parentNode;
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push({ row, name, value, percent: Number(match[1]) });
+  }
+  for (const [group, rows] of groups) {
+    for (const { row, name, value, percent } of rows) {
+      if (rows.length === 1 && row.children.length === 2 && !row.matches(".metric-grid")) continue;
+      const track = row.querySelector(".score-bar") || scoreBar(percent);
+      track.setAttribute("aria-label", name.textContent.trim());
+      row.classList.remove("metric-grid");
+      row.classList.add("score-row");
+      row.replaceChildren(name, track, value);
+    }
+    // Older copies often retain the label/value wrappers without the columns.
+    const candidates = [group.nextElementSibling, rows.at(-1).row.nextElementSibling];
+    for (const stats of candidates) {
+      if (!stats?.matches("div") || stats.children.length < 2 || stats.children.length > 6) continue;
+      const cells = [...stats.children];
+      if (cells.every(cell => cell.children.length >= 2 && cell.children.length <= 3 &&
+          /^\d+(?:[.,]\d+)?$/.test(cell.children[1].textContent.trim()))) {
+        if (!stats.matches(".metric-grid")) setMetricGrid(stats, cells.length);
+        stats.classList.add("metric-summary");
+      }
+    }
+  }
 }
 
 function renderFormula({ node, tex, block }) {

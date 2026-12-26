@@ -139,6 +139,26 @@ function recordFrame(item) {
   item.cover = getComputedStyle(image).objectFit === "cover";
 }
 
+// Keep layout hints, never the page's CSS or event handlers.
+function captureLayout(node, saved) {
+  const style = getComputedStyle(node);
+  if (parseFloat(style.borderTopWidth) && parseFloat(style.borderRadius) &&
+      node.querySelector("svg,canvas,progress,meter,[role=progressbar]")) {
+    saved.dataset.revisionCard = "1";
+  }
+  if (node.childElementCount < 2 || !/^(inline-)?(grid|flex)$/.test(style.display) ||
+      node.querySelector("img, canvas, pre, table") || style.flexDirection.startsWith("column") ||
+      (style.display.endsWith("flex") && !/\d/.test(node.textContent))) return;
+  const cells = [...node.children].filter(cell => !cell.matches(excludedRevisionContent) && cell.getClientRects().length);
+  if (cells.length < 2) return;
+  const first = cells[0].getBoundingClientRect();
+  const columns = cells.filter(cell => {
+    const rect = cell.getBoundingClientRect();
+    return rect.width && rect.top < first.bottom && rect.bottom > first.top;
+  }).length;
+  if (columns >= 2 && columns <= 6) saved.dataset.revisionGrid = columns;
+}
+
 function captureMessageMarkup(element, totals, images = []) {
   // Build the snapshot in an inert fragment. Copy only supported text and formatting.
   const output = document.createElement("div");
@@ -214,7 +234,24 @@ function captureMessageMarkup(element, totals, images = []) {
       return;
     }
 
-    const saved = revisionTags.has(tag) ? document.createElement(tag === "A" ? "span" : tag.toLowerCase()) : parent;
+    if (node.matches('progress[value], meter, [role="progressbar"][aria-valuenow], [role="meter"][aria-valuenow]')) {
+      const min = Number(node.getAttribute("aria-valuemin") ?? node.min ?? 0);
+      const max = Number(node.getAttribute("aria-valuemax") ?? node.max ?? 100);
+      const value = Number(node.getAttribute("aria-valuenow") ?? node.value);
+      if (max > min && value >= min && value <= max) {
+        const bar = document.createElement("span");
+        bar.dataset.revisionBar = Math.round((value - min) * 10000 / (max - min)) / 100;
+        bar.textContent = node.textContent.trim() || node.getAttribute("aria-label") || "";
+        parent.append(bar);
+        return;
+      }
+    }
+    const block = ["DIV", "SECTION", "FIGURE", "FIGCAPTION", "HEADER"].includes(tag);
+    let saved = parent;
+    if (block) saved = document.createElement("div");
+    else if (tag === "A" || tag === "SPAN") saved = document.createElement("span");
+    else if (revisionTags.has(tag)) saved = document.createElement(tag.toLowerCase());
+    if (block) captureLayout(node, saved);
     if (tag === "PRE") {
       totals.codeBlocks += 1;
       const code = node.querySelector("code");
@@ -246,7 +283,7 @@ function captureMessageMarkup(element, totals, images = []) {
   }
 
   for (const child of element.childNodes) copy(child, output);
-  if (output.textContent.trim() || output.querySelector("math[data-tex]")) return output.innerHTML;
+  if (output.textContent.trim() || output.querySelector("math[data-tex], [data-revision-bar]")) return output.innerHTML;
 
   // Attachments can be wrapped in a button that the formatting pass excludes.
   const media = element.querySelector("img, video, audio, canvas, picture");
