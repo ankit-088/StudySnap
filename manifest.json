@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "StudySnap",
   "description": "A study companion for revisiting topics from ChatGPT conversations.",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "unlimitedStorage"],
   "host_permissions": ["https://chatgpt.com/*", "https://images.openai.com/*"],

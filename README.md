@@ -4,7 +4,7 @@
 
 Mark the first and last messages, give the topic a name, and jump back to either end. Save a revision copy to read the whole exchange later, including code, equations, tables, and available images.
 
-[Download ZIP](https://github.com/ankit-088/StudySnap/archive/refs/heads/main.zip) · [Install in Chrome](#install-in-chrome) · [Save your first topic](#save-your-first-topic)
+[Download StudySnap.zip](https://github.com/ankit-088/StudySnap/releases/latest/download/StudySnap.zip) · [Install in Chrome](#install-in-chrome) · [Release notes](https://github.com/ankit-088/StudySnap/releases/latest)
 
 ![StudySnap revision library showing a binary search explanation, highlighted Python code, and a time complexity formula](docs/images/library.png)
 
@@ -20,9 +20,9 @@ Mark the first and last messages, give the topic a name, and jump back to either
 
 Use desktop Chrome 116 or later. You can install the extension directly from the source folder without a build step or API key.
 
-1. [Download the latest source ZIP](https://github.com/ankit-088/StudySnap/archive/refs/heads/main.zip) and extract it to a folder you plan to keep.
+1. [Download StudySnap.zip](https://github.com/ankit-088/StudySnap/releases/latest/download/StudySnap.zip) and extract it to a folder you plan to keep.
 2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
-3. Click **Load unpacked** and select the extracted folder that contains [manifest.json](manifest.json). If Chrome reports a missing manifest, look inside the next folder, usually `StudySnap-main`.
+3. Click **Load unpacked** and select the extracted folder containing [manifest.json](manifest.json). If Chrome reports a missing manifest, open the folder and check which subfolder contains that file.
 4. Open or refresh a conversation at [chatgpt.com](https://chatgpt.com/).
 5. Click Chrome’s **Extensions** puzzle-piece icon and choose **StudySnap**. Pin it for quicker access.
 
