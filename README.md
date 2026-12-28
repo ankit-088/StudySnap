@@ -1,41 +1,75 @@
 # StudySnap
 
-StudySnap is a Chrome extension for revising selected topics from ChatGPT conversations. Mark the first and last messages of a topic, give it a name, and jump back to either end. Save a local copy when you want to study offline.
+**Bookmark a topic in a long ChatGPT conversation and save it for offline study.**
 
-## Install
+Mark the first and last messages, give the topic a name, and jump back to either end. Save a revision copy to read the whole exchange later, including code, equations, tables, and available images.
 
-1. Clone this repository or download and extract the ZIP.
-2. Open `chrome://extensions` in Chrome 116 or newer and enable **Developer mode**.
-3. Click **Load unpacked** and select the folder containing `manifest.json`.
-4. Refresh any open ChatGPT tabs. Open a conversation and click StudySnap in Chrome’s Extensions menu.
+[Download ZIP](https://github.com/ankit-088/StudySnap/archive/refs/heads/main.zip) · [Install in Chrome](#install-in-chrome) · [Save your first topic](#save-your-first-topic)
 
-No build step or API key is required. After updating the files, reload the extension and refresh ChatGPT.
+![StudySnap revision library showing a binary search explanation, highlighted Python code, and a time complexity formula](docs/images/library.png)
 
-## Study a topic
+## Features
 
-1. Choose **New bookmark**, then use **Mark start** and **Mark end** under the relevant messages. Click a selected marker again to clear it.
-2. Enter a topic name and choose **Save bookmark**. Each conversation has its own bookmark list. Use **Go to start** or **Go to end** to revisit a message.
-3. Choose **⋯ → Save for revision** to capture the messages between the markers. Keep the conversation open while StudySnap loads the range.
-4. Select **Open revision** to read the saved text, tables, highlighted code and available images. Use **Revision library** to browse copies across chats.
-5. Choose **Export to folder** and select a destination outside the repository. StudySnap creates a conversation subfolder with a standalone HTML file for the topic. Open it directly in a browser. Repeat exports get numbered filenames.
+- **Bookmarks by conversation.** Search the current chat’s topics, rename a bookmark, adjust its markers, or undo a deletion.
+- **Quick navigation.** Use the bookmark icon in ChatGPT to jump to a topic, or choose **Start** or **End** in the side panel.
+- **Offline revision library.** Search saved topics across conversations with **Ctrl + K**. Read formatted answers, copy code, and enlarge diagrams.
+- **Image recovery.** StudySnap checks captured images, retries missing ones, and reports what it could save.
+- **Standalone HTML export.** Save a topic as a single file you can open in a browser without StudySnap or an internet connection.
+
+## Install in Chrome
+
+Use desktop Chrome 116 or later. You can install the extension directly from the source folder without a build step or API key.
+
+1. [Download the latest source ZIP](https://github.com/ankit-088/StudySnap/archive/refs/heads/main.zip) and extract it to a folder you plan to keep.
+2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
+3. Click **Load unpacked** and select the extracted folder that contains [manifest.json](manifest.json). If Chrome reports a missing manifest, look inside the next folder, usually `StudySnap-main`.
+4. Open or refresh a conversation at [chatgpt.com](https://chatgpt.com/).
+5. Click Chrome’s **Extensions** puzzle-piece icon and choose **StudySnap**. Pin it for quicker access.
+
+## Save your first topic
+
+Suppose one chat covers binary search, two pointers, and sliding windows. To save just the binary search explanation, start with your question and end with the last relevant reply.
+
+| Choose the messages | Revisit the topic |
+| --- | --- |
+| ![New bookmark editor with a binary search question and reply marked](docs/images/editor.png) | ![Bookmarks for the current conversation with Start, End, and Open controls](docs/images/bookmarks.png) |
+
+*The screenshots use sample study material.*
+
+1. Choose **New bookmark** and enter a topic name such as **Binary search**.
+2. In the chat, click **Mark start** under your question and **Mark end** under the last reply you want to include. Click a marker again to clear it.
+3. Click **Save bookmark**. You can now jump to the original messages with **Start** and **End**.
+4. For offline access, open the bookmark’s **⋯** menu, choose **Save for revision**, and confirm **Save locally**. Keep the conversation open until the save finishes.
+5. Click **Open** on the bookmark or browse all saved topics in **Revision library**.
+
+**To export a copy**, click **Export** in the reader and choose a folder. StudySnap creates a subfolder named after the conversation. Repeat exports get numbered filenames so you can keep earlier copies.
 
 ## Privacy and storage
 
-Bookmarks point to the original chat. Revision copies live in Chrome’s local extension storage. Export important copies before removing the extension or clearing its data. Git backs up the source code only. Exported HTML can contain private conversations and embedded images.
+StudySnap reads messages on `chatgpt.com` and can retrieve image previews from `images.openai.com`. It uses Chrome’s side panel and stores bookmarks and revision copies in your local Chrome profile. The `unlimitedStorage` permission accommodates image-heavy topics. Available disk space and memory still limit large saves.
 
-StudySnap uses Chrome’s side panel, local storage and unlimited storage permissions. It runs on `chatgpt.com` and can retrieve image previews from `images.openai.com`. Available disk space still limits storage.
+**Export important topics before removing the extension or clearing its data.** Exported HTML files can contain private messages and images. Review them before sharing.
 
-Image-heavy revisions transfer to the extension worker in acknowledged chunks. StudySnap checks the order, length and message count before saving the bookmark and revision together. A cancelled or interrupted transfer leaves the previous copy intact. The full revision still needs to fit in available memory.
+## Troubleshooting
 
-The bookmark menus and library keep a lightweight list of topics in memory and follow local storage changes. The reader loads the selected revision on demand. Chrome versions without `storage.local.getKeys` still read all records once per view to build the list. Existing bookmarks need no migration.
+| What happened? | What to do |
+| --- | --- |
+| The marking buttons are missing. | Refresh the ChatGPT tab after installing or reloading StudySnap. Open a conversation with messages. |
+| A long topic failed to save. | Jump to **Start**, allow older messages to load, and retry **Save for revision**. An interrupted capture preserves the previous copy. |
+| The saved copy is outdated. | Open the original chat, use **⋯ → Edit markers** if needed, then **⋯ → Update revision copy**. Export again to refresh your HTML file. |
+| An image is missing. | Check that it loads in the original chat, then update the revision copy. Expired or inaccessible images may be unavailable. General file attachments are outside the export scope. |
 
-## Known limitations
+To update a manual installation, replace the extension files in the same folder, click **Reload** on StudySnap at `chrome://extensions`, and refresh your ChatGPT tabs.
 
-Long chats may need another capture attempt while older messages load. Expired or inaccessible images can be unavailable. General file attachments are outside the current export scope. A saved copy reflects the conversation at capture time. Use **Update revision copy** to refresh it.
+[Report a bug](https://github.com/ankit-088/StudySnap/issues/new) with your Chrome version, steps to reproduce, and what you expected. Redact personal information from screenshots.
 
 ## Development
 
 Message detection and navigation live in `content.js` and `navigation.js`. The side panel manages bookmarks. `revision-capture.js` captures topics, and `revision.js` renders and exports them. Syntax highlighting uses the bundled [highlight.js library](vendor/highlight/LICENSE).
+
+Image-heavy revisions transfer to the extension worker in acknowledged chunks. StudySnap checks the order, length and message count before saving the bookmark and revision together. A cancelled or interrupted transfer leaves the previous copy intact. The full revision still needs to fit in available memory.
+
+The bookmark menus and library keep a lightweight list of topics in memory and follow local storage changes. The reader loads the selected revision on demand. Chrome versions without `storage.local.getKeys` still read all records once per view to build the list. Existing bookmarks need no migration.
 
 StudySnap preserves language labels when saving a revision. The viewer bundles 192 highlight.js grammars for offline use and tries common languages for unlabeled snippets. Ambiguous snippets may show “Code”. Unknown labels and blocks of 50,000 characters or more retain their text without highlighting. Use **Update revision copy** in the original chat to recapture missing labels, then export again to refresh standalone files.
 

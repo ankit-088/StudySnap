@@ -19,6 +19,9 @@ chrome-profile/
 chrome-user-data/
 *.png
 !/icons/studysnap-*.png
+!/docs/images/library.png
+!/docs/images/editor.png
+!/docs/images/bookmarks.png
 *.jpg
 *.jpeg
 *.webp
